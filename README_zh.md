@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/版本-1.6.2-3366cc?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/版本-1.6.3-3366cc?style=flat-square">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8+-3366cc?style=flat-square&logo=python&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-3366cc?style=flat-square">
 </p>
@@ -48,8 +48,9 @@ python vcd_analyzer.py dump sim.vcd --begin 100ns --end 200ns --filter state
 # valid=1 且 ready=1 同时成立的时刻？
 python vcd_analyzer.py search sim.vcd --condition "valid=1,ready=1" --show data
 
-# ready 为低的时候 req 在哪些时刻跳变？
+# ready 为低时 req 在哪些时刻跳变？valid 为高时 clk 在哪些干净上升沿采样？
 python vcd_analyzer.py search sim.vcd --condition "changed(req),ready=0" --show state
+python vcd_analyzer.py search sim.vcd --condition "rise(clk),valid=1" --show data
 
 # 多个通道里任意一个握手的时刻？（重复 --condition 即 OR）
 python vcd_analyzer.py search sim.vcd --condition "ch0_valid=1,ch0_ready=1" \
@@ -82,10 +83,10 @@ python vcd_analyzer.py index sim.vcd
 curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/main/vcd_analyzer.py -o vcd_analyzer.py
 
 # 锁定已发布版本（推荐，避免 main 分支更新破坏兼容性）
-curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.2/vcd_analyzer.py -o vcd_analyzer.py
+curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.3/vcd_analyzer.py -o vcd_analyzer.py
 
 # 精简版（纯 Python，无索引功能）
-curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.2/vcd_analyzer_lite.py -o vcd_analyzer_lite.py
+curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.3/vcd_analyzer_lite.py -o vcd_analyzer_lite.py
 
 python vcd_analyzer.py --version
 ```

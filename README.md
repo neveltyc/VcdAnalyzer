@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.6.2-3366cc?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.6.3-3366cc?style=flat-square">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8+-3366cc?style=flat-square&logo=python&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-3366cc?style=flat-square">
 </p>
@@ -52,8 +52,9 @@ python vcd_analyzer.py dump sim.vcd --begin 100ns --end 200ns --filter state
 # When was valid=1 AND ready=1 at the same time?
 python vcd_analyzer.py search sim.vcd --condition "valid=1,ready=1" --show data
 
-# When did req transition while ready was low?
+# When did req transition while ready was low, or clk rise while valid was high?
 python vcd_analyzer.py search sim.vcd --condition "changed(req),ready=0" --show state
+python vcd_analyzer.py search sim.vcd --condition "rise(clk),valid=1" --show data
 
 # When did ANY of several channels handshake? (repeat --condition to OR)
 python vcd_analyzer.py search sim.vcd --condition "ch0_valid=1,ch0_ready=1" \
@@ -86,10 +87,10 @@ Two single files, no dependencies, Python 3.8+.
 curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/main/vcd_analyzer.py -o vcd_analyzer.py
 
 # Pinned published release tag (recommended — avoids compatibility surprises from main)
-curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.2/vcd_analyzer.py -o vcd_analyzer.py
+curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.3/vcd_analyzer.py -o vcd_analyzer.py
 
 # Lite (pure Python, no index feature)
-curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.2/vcd_analyzer_lite.py -o vcd_analyzer_lite.py
+curl -fsSL https://raw.githubusercontent.com/neveltyc/VcdAnalyzer/v1.6.3/vcd_analyzer_lite.py -o vcd_analyzer_lite.py
 
 python vcd_analyzer.py --version
 ```

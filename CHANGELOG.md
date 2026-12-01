@@ -3,7 +3,20 @@
 All notable changes to vcd_analyzer. Detailed per-release
 notes live on the [GitHub Releases](https://github.com/neveltyc/VcdAnalyzer/releases) page.
 
-## Unreleased
+## [1.6.3](https://github.com/neveltyc/VcdAnalyzer/releases/tag/v1.6.3) - 2026-12-01
+
+### Added
+
+- `rise(SIG)` and `fall(SIG)` edge predicates in `search --condition`: require a 1-bit logic signal and match strict
+  `0 -> 1` and `1 -> 0` transitions only (excluding initial definitions and any `x`/`z` transition), matching
+  `summary`'s `rise_count` and `fall_count` event-for-event.
+
+### Changed
+
+- CI has a lint job: pyflakes on both release files (the parts share one namespace, so a misspelled name in one
+  part would otherwise surface only when its line runs) and pycodestyle on `src/`. The index engine's compressed
+  one-line statements were reformatted to the style of the rest of `src/`; the syntax trees are unchanged.
+- The lite build no longer imports `codecs` and `time`, which only the index engine uses.
 
 ### Removed
 
@@ -15,12 +28,23 @@ notes live on the [GitHub Releases](https://github.com/neveltyc/VcdAnalyzer/rele
   work), and a leftover setting is ignored without a message; `index --threads 1` still keeps a build on one
   thread. The documented variables are unchanged.
 
-### Changed
+### Fixed
 
-- CI has a lint job: pyflakes on both release files (the parts share one namespace, so a misspelled name in one
-  part would otherwise surface only when its line runs) and pycodestyle on `src/`. The index engine's compressed
-  one-line statements were reformatted to the style of the rest of `src/`; the syntax trees are unchanged.
-- The lite build no longer imports `codecs` and `time`, which only the index engine uses.
+- Contradictory conditions within one `--condition` AND clause are rejected at resolve time (exit 2) instead of
+  silently answering "No event" or "No interval": conflicting or duplicate edge predicates on the same signal
+  (`rise(s),fall(s)`, `rise(s),changed(s)`), a level term contradicting `rise(s)`/`fall(s)` (`rise(s),s=0`),
+  mutually exclusive same-signal level terms (`s=0,s=1`, `state=1,state=2`), an all-don't-care mask with `!=`
+  (`s!=b?`), or trailing expressions after an edge predicate (`rise(a) OR fall(a)`).
+- Multi-edge coincidence clauses (`rise(a),rise(b)`, `changed(a),rise(b),a=1`) evaluate per-signal transition
+  records and display the matched edge value when a signal pulses (`0 -> 1 -> 0`) within one timestamp, instead of
+  testing or showing the post-pulse settled value.
+- `summary` reports `rise_count` and `fall_count` as `null` on width-1 `real`/`realtime` signals (`$var real 1`)
+  and undefined `event` variables under `--verbose`, matching the 1-bit logic signal rule.
+- `skill/SKILL.md` no longer claims `"changed(s),s!=0"` reports a `0 -> 1` edge (`x -> 1` and `z -> 1` also match;
+  `rise(s)` is exact).
+
+Validation: 451 tests pass on Python 3.13 (macOS), including full-vs-lite CLI byte-exact parity and index-vs-parser
+differentials across Python and native sidecar builds.
 
 ## [1.6.2](https://github.com/neveltyc/VcdAnalyzer/releases/tag/v1.6.2) - 2026-11-10
 

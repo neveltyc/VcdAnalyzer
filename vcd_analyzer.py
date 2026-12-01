@@ -37,7 +37,8 @@ Argument formats:
   --end T         End time, same format as --begin. Omit for no upper bound
   --at T          Time point for snapshot. For compare: two points comma-separated: --at 17.5us,17.7us
   --condition C   One comma-separated AND clause. Each term is a level comparison
-                  (SIG=VAL, SIG==VAL, SIG!=VAL) or the edge predicate changed(SIG).
+                  (SIG=VAL, SIG==VAL, SIG!=VAL) or an edge predicate (changed(SIG),
+                  rise(SIG), fall(SIG)).
                   Condition signal patterns must match exactly one signal.
                   SIG!=VAL does not match x/z/undef; use SIG=x to search unknown.
                   Values: decimal 5, hex 0x5, binary b0101, 4-state b1x0z, real 3.14.
@@ -54,17 +55,20 @@ Argument formats:
   --show K1,K2    Optional associated signals to display while condition holds;
                   segment mode splits whenever shown values change.
 
-  changed(SIG)    An edge predicate term, true at exactly the ticks where SIG
-                  transitions. It switches search to event mode (instants, not
-                  intervals); every clause must then carry one, or none may.
-                  First observed values and t=0 initialization are not transitions;
-                  VCD event variables count each trigger. With no --show, event
-                  mode shows the changed() signals.
-                  changed(a),changed(b) requires both to transition on one tick.
+  changed(SIG)    Edge predicate terms. Any edge term switches search to event mode
+  rise(SIG)       (instants, not intervals); every clause must then carry one, or
+  fall(SIG)       none may. changed(SIG) fires on any genuine transition (first
+                  observed values and t=0 initialization are not transitions; VCD
+                  event variables count each trigger). rise(SIG) and fall(SIG)
+                  require a 1-bit logic signal and match clean 0->1 and 1->0
+                  transitions only (excluding x/z, matching summary's rise_count
+                  and fall_count). With no --show, event mode shows the edge
+                  signals. Multiple edge terms in one clause (e.g. rise(req),rise(ack))
+                  require all of them to occur on the same tick.
                   Level terms in the clause read the tick's SETTLED state, so the
                   answer does not depend on the order same-tick records happen to
                   be written in; the transitioning signal itself reads the value it
-                  took AT that edge, so "changed(s),s=1" means "rising edge of s".
+                  took AT that edge.
 
 Examples:
   vcd_analyzer info sim.vcd
@@ -4110,49 +4114,71 @@ def _condition_match(value, op, target_raw, target_int, width=None, kind=None,
     raise AssertionError('unsupported condition operator {}'.format(op))
 
 
-_CHANGED_PREFIX = 'changed('
+_EDGE_KINDS = ('changed', 'rise', 'fall')
+_EDGE_PREFIXES = tuple((k, k + '(') for k in _EDGE_KINDS)
 
 
-def _parse_changed_term(item):
-    """Recognize the `changed(SIG)` edge-predicate form.
+def _parse_edge_term(item):
+    """Recognize the `changed(SIG)`, `rise(SIG)`, and `fall(SIG)` edge predicates.
 
-    Any term starting with `changed(` (case-insensitive) is claimed by this
-    syntax. A bare term with no operator was never valid before, so no working
-    condition changes meaning; the one shadowed spelling is a level term on an
-    escaped identifier that itself begins with `changed(`, which stays
-    reachable through a scope-qualified pattern (`tb.changed(a)=1` does not
-    start with the prefix).
+    Any term starting with `changed(`, `rise(`, or `fall(` (case-insensitive) is
+    claimed by this syntax. A bare term with no operator was never valid before,
+    so no working condition changes meaning; the one shadowed spelling is a
+    level term on an escaped identifier that itself begins with one of those
+    prefixes, which stays reachable through a scope-qualified pattern
+    (`tb.rise(a)=1` does not start with the prefix).
 
-    Returns None when the term does not start with the prefix; malformed
-    `changed(...` shapes get targeted errors rather than the generic one.
+    Returns None when the term does not start with an edge prefix; malformed
+    shapes get targeted errors rather than the generic one.
     """
-    if item[:len(_CHANGED_PREFIX)].lower() != _CHANGED_PREFIX:
+    low = item.lower()
+    fn = None
+    prefix_len = 0
+    for kind, prefix in _EDGE_PREFIXES:
+        if low.startswith(prefix):
+            fn = kind
+            prefix_len = len(prefix)
+            break
+    if fn is None:
         return None
-    body = item[len(_CHANGED_PREFIX):]
-    if body.endswith(')'):
-        inner = body[:-1].strip()
-        if not inner:
-            raise _ConditionParseError(
-                'changed() requires a signal, e.g. changed(req)')
-        return {'kind': 'changed', 'pattern': inner, 'original': item}
-    if ')' in body:
-        # e.g. `changed(req)=1` -- trailing text after the closing paren.
+    body = item[prefix_len:]
+    depth = 1
+    close_idx = None
+    for i, ch in enumerate(body):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth == 0:
+                close_idx = i
+                break
+    if close_idx is None:
+        # No closing paren: a plain missing ')', or `rise(a,b)` cut apart by the
+        # AND comma before this function ever saw it.
         raise _ConditionParseError(
-            'invalid term {!r}: changed(SIG) is a predicate and takes no comparison'.format(item))
-    # No closing paren: a plain missing ')', or `changed(a,b)` cut apart by the
-    # AND comma before this function ever saw it.
-    raise _ConditionParseError(
-        "invalid term {!r}: unclosed changed( -- missing ')'? note changed() takes "
-        'exactly one signal: a comma inside the parens is read as an AND separator, '
-        'so "both changed" is changed(a),changed(b)'.format(item))
+            "invalid term {!r}: unclosed {}( -- missing ')'? note {}() takes "
+            'exactly one signal: a comma inside the parens is read as an AND separator, '
+            'so "both" is {}(a),{}(b)'.format(item, fn, fn, fn, fn))
+    if close_idx < len(body) - 1:
+        # e.g. `changed(req)=1`, `rise(clk)=1`, or `rise(a) OR rise(b)`.
+        raise _ConditionParseError(
+            'invalid term {!r}: {}(SIG) is a predicate and takes no comparison '
+            'or in-string boolean operator (repeat --condition to OR clauses)'.format(
+                item, fn))
+    inner = body[:close_idx].strip()
+    if not inner:
+        raise _ConditionParseError(
+            '{}() requires a signal, e.g. {}(req)'.format(fn, fn))
+    return {'kind': fn, 'pattern': inner, 'original': item}
 
 
 def _parse_conditions(text):
     """Parse one comma-separated AND clause into unresolved condition dicts.
 
     A term is either a level comparison (`SIG=VAL`, `SIG==VAL`, `SIG!=VAL`) or
-    the edge predicate `changed(SIG)`, which is true at exactly the ticks where
-    SIG transitions. Each dict carries a 'kind' of 'level' or 'changed'.
+    an edge predicate (`changed(SIG)`, `rise(SIG)`, `fall(SIG)`), which is true
+    at the ticks where SIG makes a qualifying transition. Each dict carries a
+    'kind' of 'level', 'changed', 'rise', or 'fall'.
     """
     if text is None or not str(text).strip():
         raise _ConditionParseError('search requires --condition')
@@ -4161,15 +4187,15 @@ def _parse_conditions(text):
         item = item.strip()
         if not item:
             continue
-        changed = _parse_changed_term(item)
-        if changed is not None:
-            conditions.append(changed)
+        edge = _parse_edge_term(item)
+        if edge is not None:
+            conditions.append(edge)
             continue
         m = _COND_RE.match(item)
         if not m:
             raise _ConditionParseError(
                 'invalid condition {!r}; expected SIG=VAL, SIG==VAL, SIG!=VAL, '
-                'or changed(SIG)'.format(item))
+                'changed(SIG), rise(SIG), or fall(SIG)'.format(item))
         sig_pat = m.group(1).strip()
         op = m.group(2)
         val_text = m.group(3).strip()
@@ -4216,17 +4242,45 @@ def _term_key(c):
     """De-duplication key for one resolved term.
 
     Keyed on the resolved sid (so alias paths for one signal fold), the
-    operator slot ('changed' for the edge predicate, which no comparison
-    operator can spell), and the target value AS WRITTEN -- `5` and `0x5` are
-    the same number but different spellings and deliberately do not fold, so
-    there is no cross-base normalization to get wrong. Shared by the
+    operator slot ('changed'/'rise'/'fall' for edge predicates, which no
+    comparison operator can spell), and the target value AS WRITTEN -- `5` and
+    `0x5` are the same number but different spellings and deliberately do not
+    fold, so there is no cross-base normalization to get wrong. Shared by the
     within-clause term de-dup and the cross-clause clause_key below, so the
     two can never drift apart.
     """
-    if c['kind'] == 'changed':
-        return (c['sid'], 'changed', '')
+    if c['kind'] in _EDGE_KINDS:
+        return (c['sid'], c['kind'], '')
     return (c['sid'], c['op'], '{}:{}'.format(
         c['target_raw'], c['target_int'] is not None or c['target_real'] is not None))
+
+
+def _check_edge_kind(c):
+    """Reject rise()/fall() on any signal other than a 1-bit logic scalar.
+
+    Consistent with summary's rise_count/fall_count, clean 0->1 / 1->0 edges
+    are defined only on 1-bit logic signals: an event variable has no level,
+    a real signal has no logic states, and a multi-bit vector has neither a
+    single edge nor an unambiguous "rising" rule (LSB vs numeric increase).
+    """
+    fn = c['kind']
+    if fn == 'changed':
+        return
+    kind = c['kind_of_signal']
+    if kind == 'event':
+        raise _ConditionParseError(
+            'condition {!r} targets event variable {}, which has no level; '
+            'use changed({}) to fire on each trigger'.format(
+                c['original'], c['path'], c['path']))
+    if kind == 'real':
+        raise _ConditionParseError(
+            'condition {!r} targets real signal {}; {}() requires a 1-bit logic '
+            'signal (use changed({}) for any value change)'.format(
+                c['original'], c['path'], fn, c['path']))
+    if c['width'] != 1 or kind != 'scalar':
+        raise _ConditionParseError(
+            'condition {!r} targets {}-bit signal {}; {}() requires a 1-bit '
+            'logic signal'.format(c['original'], c['width'], c['path'], fn))
 
 
 def _check_term_kind(c):
@@ -4297,6 +4351,13 @@ def _fit_target_to_width(c):
                     'signal {} (width {})'.format(
                         c['original'], c['value_text'], width - 1, c['path'], width))
             c['target_raw'] = raw[excess:]
+        if (c['op'] == '!=' and c['target_real'] is None
+                and _is_mask_bits(c['target_raw'])
+                and not _mask_plan(c['target_raw'], width)):
+            raise _ConditionParseError(
+                "condition {!r}: all-don't-care mask {} matches every value, "
+                "so '!=' can never hold on signal {}".format(
+                    c['original'], c['value_text'], c['path']))
         return
     if target_int >= 0:
         if target_int >> width:
@@ -4317,12 +4378,95 @@ def _fit_target_to_width(c):
     c['target_int'] = target_int + (1 << width)
 
 
+def _term_matches_value(c, value):
+    """Evaluate one resolved level term `c` against `value`."""
+    return _condition_match(
+        value, c['op'], c['target_raw'], c['target_int'],
+        c.get('width'), c.get('kind_of_signal'), c.get('target_real'))
+
+
+def _check_level_group_satisfiable(lvls):
+    """Reject mutually contradictory level terms on the same signal in one AND clause."""
+    if len(lvls) < 2:
+        return
+    c0 = lvls[0]
+    kind = c0['kind_of_signal']
+    path = c0['path']
+
+    def fail():
+        raise _ConditionParseError(
+            'conflicting conditions on {} in one AND clause: {} '
+            '(repeat --condition to OR clauses)'.format(
+                path, ', '.join(c['original'] for c in lvls)))
+
+    if kind == 'scalar':
+        if not any(all(_term_matches_value(c, v) for c in lvls)
+                   for v in ('0', '1', 'x', 'z')):
+            fail()
+        return
+
+    if kind == 'real':
+        eqs = [_real_target_number(c['target_int'], c['target_real'])
+               for c in lvls if c['op'] in ('=', '==')]
+        if not eqs:
+            return
+        if any(n is None for n in eqs) or any(n != eqs[0] for n in eqs[1:]):
+            fail()
+        for c in lvls:
+            if c['op'] == '!=' and _real_target_number(c['target_int'], c['target_real']) == eqs[0]:
+                fail()
+        return
+
+    width = c0['width']
+    pat = ['?'] * width
+    for c in lvls:
+        if c['op'] not in ('=', '=='):
+            continue
+        m = (format(c['target_int'], '0{}b'.format(width))
+             if c['target_int'] is not None
+             else _left_extend_bits(c['target_raw'], width))
+        for i, ch in enumerate(m):
+            if ch == '?':
+                continue
+            if pat[i] == '?':
+                pat[i] = ch
+            elif pat[i] != ch:
+                fail()
+
+    neqs = [c for c in lvls if c['op'] == '!=']
+    if not neqs:
+        return
+    for c in neqs:
+        if c['target_int'] is not None:
+            if any(ch in ('x', 'z') for ch in pat):
+                fail()
+            target_bits = format(c['target_int'], '0{}b'.format(width))
+            if '?' not in pat and ''.join(pat) == target_bits:
+                fail()
+        else:
+            plan = _mask_plan(c['target_raw'], width)
+            if any(pat[width - 1 - off] in ('x', 'z') for off, _b in plan):
+                fail()
+            if all(pat[width - 1 - off] == b for off, b in plan):
+                fail()
+    free = [i for i, ch in enumerate(pat) if ch == '?']
+    if len(free) <= 6:
+        for bits in range(1 << len(free)):
+            cand = list(pat)
+            for bit_idx, pos in enumerate(free):
+                cand[pos] = '1' if (bits >> bit_idx) & 1 else '0'
+            val = ''.join(cand)
+            if all(_term_matches_value(c, val) for c in lvls):
+                return
+        fail()
+
+
 def _resolve_conditions(vcd, text):
     """Parse and resolve one AND clause's signal patterns to signal ids."""
     resolved = []
     seen = set()
     for c in _parse_conditions(text):
-        role = 'changed() signal' if c['kind'] == 'changed' else 'condition signal'
+        role = '{}() signal'.format(c['kind']) if c['kind'] in _EDGE_KINDS else 'condition signal'
         sid = _resolve_one_signal(vcd, c['pattern'], role)
         c = dict(c)
         c['sid'] = sid
@@ -4334,11 +4478,52 @@ def _resolve_conditions(vcd, text):
         if c['kind'] == 'level':
             _check_term_kind(c)
             _fit_target_to_width(c)
+        else:
+            _check_edge_kind(c)
         key = _term_key(c)
         if key in seen:
             continue
         seen.add(key)
         resolved.append(c)
+
+    # Reject impossible same-signal combinations in one AND clause: two distinct
+    # edge predicates on the same signal (e.g. `rise(s),fall(s)` where the user
+    # meant OR, or redundant `changed(s),rise(s)`), a level term contradicting
+    # `rise(s)` ('1') / `fall(s)` ('0'), or mutually contradictory level terms.
+    edge_by_sid = {}
+    levels_by_sid = {}
+    for c in resolved:
+        sid = c['sid']
+        if c['kind'] not in _EDGE_KINDS:
+            levels_by_sid.setdefault(sid, []).append(c)
+            continue
+        prev_edge = edge_by_sid.get(sid)
+        if prev_edge is not None:
+            pair = {prev_edge['kind'], c['kind']}
+            if pair == {'rise', 'fall'}:
+                raise _ConditionParseError(
+                    'cannot combine rise({0}) and fall({0}) in one AND clause; '
+                    'repeat --condition to match either edge, or use changed({0})'.format(
+                        c['path']))
+            specific = c['kind'] if prev_edge['kind'] == 'changed' else prev_edge['kind']
+            raise _ConditionParseError(
+                'cannot combine {0}({1}) and changed({1}) in one AND clause; '
+                '{0}({1}) already implies changed({1})'.format(specific, c['path']))
+        edge_by_sid[sid] = c
+
+    for sid, lvls in levels_by_sid.items():
+        edge = edge_by_sid.get(sid)
+        if edge is not None and edge['kind'] in ('rise', 'fall'):
+            edge_val = '1' if edge['kind'] == 'rise' else '0'
+            for c in lvls:
+                if not _term_matches_value(c, edge_val):
+                    raise _ConditionParseError(
+                        'condition {!r} conflicts with {}({}): {}() holds only when {} '
+                        'transitions to {}'.format(
+                            c['original'], edge['kind'], c['path'], edge['kind'],
+                            c['path'], edge_val))
+        else:
+            _check_level_group_satisfiable(lvls)
     return resolved
 
 
@@ -4401,44 +4586,96 @@ def _resolve_show_sids(vcd, show_patterns):
     return sorted(selected, key=lambda sid: vcd.signals[sid]['path'])
 
 
-def _conditions_hold(state, conditions, changed_sids=frozenset(),
-                     ov_sid=None, ov_val=None):
-    """Do all of one clause's AND terms hold?
+def _edge_record_matches(edge_kind, prev, val, sig_kind):
+    """Does one transition record (prev -> val) satisfy edge_kind?
 
-    `state` maps sid to raw value; `changed_sids` is the set of signals that
-    genuinely transitioned at the tick under evaluation (empty outside event
-    mode, where no clause carries a changed() term).
+    rise() and fall() match clean 0->1 and 1->0 transitions on 1-bit logic
+    signals only — identical to summary's rise_count/fall_count, excluding x/z
+    and initial definitions (prev is None).
+    """
+    if edge_kind == 'changed':
+        return sig_kind == 'event' or (prev is not None and prev != val)
+    if edge_kind == 'rise':
+        return sig_kind == 'scalar' and prev == '0' and val == '1'
+    if edge_kind == 'fall':
+        return sig_kind == 'scalar' and prev == '1' and val == '0'
+    raise AssertionError('unsupported edge kind {}'.format(edge_kind))
 
-    `ov_sid`/`ov_val` override one signal's value for this evaluation. Event
-    mode uses it for the edge's own signal: everything else is read at the
-    tick's settled state (so the answer does not depend on the order records
-    happen to be written in), while the transitioning signal is read at the
-    value it took AT that edge — which is what makes `changed(s),s=1` mean
-    "rising edge of s" even when s toggles several times inside one tick.
+
+def _conditions_hold(state, conditions, ov_sid=None, ov_prev=None, ov_val=None):
+    """Do all of one level-only or single-edge clause's AND terms hold?
+
+    `state` maps sid to settled raw value. In event mode `ov_sid`/`ov_prev`/`ov_val`
+    inspect one specific transition record: the transitioning signal's own edge
+    predicate and level terms are evaluated against that record, while every
+    other signal is read at the tick's settled state.
     """
     for c in conditions:
-        if c['kind'] == 'changed':
-            if c['sid'] not in changed_sids:
+        ckind = c['kind']
+        if ckind in _EDGE_KINDS:
+            if ov_sid != c['sid']:
+                return False
+            if not _edge_record_matches(ckind, ov_prev, ov_val, c['kind_of_signal']):
                 return False
             continue
         sid = c['sid']
         value = ov_val if sid == ov_sid else state.get(sid)
-        if not _condition_match(
-                value, c['op'], c['target_raw'],
-                c['target_int'], c.get('width'), c.get('kind_of_signal'),
-                c.get('target_real')):
+        if not _term_matches_value(c, value):
             return False
     return True
 
 
-def _any_clause_holds(state, clauses, changed_sids=frozenset()):
-    """OR across clauses: the search holds when ANY clause's terms all hold.
+def _match_multi_edge_clause(state, conditions, records_by_sid):
+    """Match a multi-edge coincidence clause against a tick's transition records.
 
-    With a single clause this is exactly _conditions_hold, so single
-    --condition behavior is unchanged.
+    Returns `{sid: display_val}` for the clause's edge signals when every term
+    holds, or None otherwise. Each edge signal in the clause must have at least
+    one record `(prev, val)` at this tick that satisfies both its edge predicate
+    and any same-signal level terms (so `rise(s)` and `changed(s),s=1` agree on
+    intra-tick `0->1->0` pulses); pure level signals are checked against settled
+    `state`. For display, settled `state[sid]` is kept whenever it is itself one
+    of the qualifying record values, else the last qualifying record's `val` is
+    used so `--show` never contradicts the matched edge or level term.
     """
+    edge_by_sid = {}
+    levels_by_sid = {}
+    for c in conditions:
+        if c['kind'] in _EDGE_KINDS:
+            edge_by_sid[c['sid']] = c
+        else:
+            levels_by_sid.setdefault(c['sid'], []).append(c)
+
+    for sid, lvls in levels_by_sid.items():
+        if sid in edge_by_sid:
+            continue
+        sval = state.get(sid)
+        if not all(_term_matches_value(c, sval) for c in lvls):
+            return None
+
+    ov_map = {}
+    for sid, edge_c in edge_by_sid.items():
+        recs = records_by_sid.get(sid)
+        if not recs:
+            return None
+        ekind = edge_c['kind']
+        skind = edge_c['kind_of_signal']
+        lvls = levels_by_sid.get(sid, ())
+        valid_vals = [
+            val for prev, val in recs
+            if _edge_record_matches(ekind, prev, val, skind)
+            and all(_term_matches_value(c, val) for c in lvls)
+        ]
+        if not valid_vals:
+            return None
+        settled = state.get(sid)
+        ov_map[sid] = settled if settled in valid_vals else valid_vals[-1]
+    return ov_map
+
+
+def _any_clause_holds(state, clauses):
+    """OR across level-only clauses: holds when ANY clause's terms all hold."""
     for clause in clauses:
-        if _conditions_hold(state, clause, changed_sids):
+        if _conditions_hold(state, clause):
             return True
     return False
 
@@ -4449,7 +4686,7 @@ def _condition_label(conditions):
 
 def _condition_result_text(conditions):
     return ','.join(
-        'changed({})'.format(c['path']) if c['kind'] == 'changed'
+        '{}({})'.format(c['kind'], c['path']) if c['kind'] in _EDGE_KINDS
         else '{}{}{}'.format(c['path'], c['op'], c['value_text'])
         for c in conditions)
 
@@ -4465,22 +4702,28 @@ def _join_clauses(clauses, render):
     return ' OR '.join('({})'.format(render(c)) for c in clauses)
 
 
-def _show_values(vcd, state, show_sids, verbose=False, ov_sid=None, ov_val=None):
+def _show_values(vcd, state, show_sids, verbose=False, ov_sid=None, ov_val=None,
+                 ov_map=None):
     """Return (values, meta) for show signals in current state.
 
     The return shape is intentionally stable regardless of verbose. meta is
     None unless verbose=True. This avoids type-dependent unpacking in search.
 
-    `ov_sid`/`ov_val` override one signal, matching _conditions_hold: an event
-    row shows the transitioning signal at the value it took at that edge, and
-    every other shown signal at the tick's settled value.
+    `ov_map` (or legacy `ov_sid`/`ov_val`) overrides edge signals at the value
+    they took on the matched transition, while every other shown signal reads
+    the tick's settled value.
     """
     values = {}
     meta = {} if verbose else None
     for sid in show_sids:
         info = vcd.signals[sid]
         path = info['path']
-        raw = ov_val if sid == ov_sid else state.get(sid)
+        if ov_map is not None and sid in ov_map:
+            raw = ov_map[sid]
+        elif sid == ov_sid:
+            raw = ov_val
+        else:
+            raw = state.get(sid)
         values[path] = fmt_val(raw, info) if raw is not None else '(undef)'
         if verbose:
             meta[path] = {'raw': raw, 'width': info['width'], 'type': info.get('type', 'wire')}
@@ -4612,9 +4855,9 @@ def _summary_rows(vcd, t0, t1, sids):
     baseline = {}
     stats = {}
 
-    def _make_stats(info, init_val):
-        # rise/fall apply to 1-bit levels; an event variable has no level.
-        is_scalar = info['width'] == 1 and info.get('type') != 'event'
+    def _make_stats(sid, init_val):
+        # rise/fall apply to 1-bit logic scalars only (not events or width-1 reals).
+        is_scalar = vcd._sid_kind[sid] == 'scalar'
         return {
             'changes': 0, 'first_at': None, 'last_at': None,
             'initial': init_val, 'last': init_val,
@@ -4638,10 +4881,10 @@ def _summary_rows(vcd, t0, t1, sids):
             if init_val is None and prev is None and not is_event:
                 # First observation inside the window: it defines the signal,
                 # it is not a transition (same rule as search changed()).
-                stats[sid] = _make_stats(vcd.signals[sid], val)
+                stats[sid] = _make_stats(sid, val)
                 stats[sid]['defined_at'] = t
                 continue
-            stats[sid] = _make_stats(vcd.signals[sid], init_val)
+            stats[sid] = _make_stats(sid, init_val)
 
         s = stats[sid]
         # Count genuine transitions only. prev (carried by the transition
@@ -4676,7 +4919,7 @@ def _summary_rows(vcd, t0, t1, sids):
 
     # Signals that were in baseline but had no in-window events (static).
     for sid, val in baseline.items():
-        stats[sid] = _make_stats(vcd.signals[sid], val)
+        stats[sid] = _make_stats(sid, val)
 
     rows = []
     for sid in sorted(stats, key=lambda x: vcd.signals[x]['path']):
@@ -4939,8 +5182,9 @@ def cmd_summary(vcd, args):
         for sid in undef_sids:
             info = vcd.signals[sid]
             ordered.append({'kind': 'undefined', 'path': info['path'], 'value': None,
-                            'changes': 0, 'rise_count': 0 if info['width'] == 1 else None,
-                            'fall_count': 0 if info['width'] == 1 else None,
+                            'changes': 0,
+                            'rise_count': 0 if vcd._sid_kind[sid] == 'scalar' else None,
+                            'fall_count': 0 if vcd._sid_kind[sid] == 'scalar' else None,
                             'init': '(undef)', 'last': '(undef)',
                             '_width': info['width'], '_type': info.get('type', 'wire')})
     limit = _limit(args)
@@ -5098,26 +5342,25 @@ def cmd_search(vcd, args):
 
     clauses = _resolve_clauses(vcd, args.condition)
 
-    # Mode split: a clause carrying a changed() term describes ticks (event
+    # Mode split: a clause carrying an edge term describes ticks (event
     # mode); one without describes spans (interval/segment mode). The two row
     # shapes cannot merge, so mixing is a usage error rather than a silent
     # pick of one.
-    with_changed = [cl for cl in clauses
-                    if any(c['kind'] == 'changed' for c in cl)]
-    if with_changed and len(with_changed) < len(clauses):
+    with_edge = [cl for cl in clauses
+                 if any(c['kind'] in _EDGE_KINDS for c in cl)]
+    if with_edge and len(with_edge) < len(clauses):
         raise _ConditionParseError(
-            'cannot mix changed() and level-only --condition clauses: a changed() '
-            'clause fires at ticks (event mode) while a level-only clause spans '
-            'time (interval mode); give every clause a changed() term, or run two '
-            'searches')
-    event_mode = bool(with_changed)
+            'cannot mix changed()/rise()/fall() and level-only --condition clauses: '
+            'an edge clause fires at ticks (event mode) while a level-only clause spans '
+            'time (interval mode); give every clause an edge term, or run two searches')
+    event_mode = bool(with_edge)
     changed_sids = sorted(
-        {c['sid'] for cl in clauses for c in cl if c['kind'] == 'changed'},
+        {c['sid'] for cl in clauses for c in cl if c['kind'] in _EDGE_KINDS},
         key=lambda sid: vcd.signals[sid]['path'])
 
     show_sids = _resolve_show_sids(vcd, args.show)
     if event_mode and not show_sids:
-        # Event mode with no --show: watch the changed() signals themselves.
+        # Event mode with no --show: watch the edge signals themselves.
         show_sids = list(changed_sids)
 
     # Cost scales with the distinct signals referenced, not the clause count.
@@ -5138,10 +5381,10 @@ def cmd_search(vcd, args):
         # independent of the order records happen to be written in — IEEE 1364
         # fixes neither the order nor the count of value_changes within one
         # simulation_time, so a level term decided halfway through a tick was
-        # reading an artifact of the writer. The transitioning signal is read
-        # at the value it took AT that edge, since the order of one signal's
-        # own records is the delta-cycle sequence and does carry meaning; that
-        # is what keeps `changed(s),s=1` meaning "rising edge of s".
+        # reading an artifact of the writer. The transitioning signal is judged
+        # on that record's own (prev -> val) transition, since the order of one
+        # signal's own records is the delta-cycle sequence and does carry
+        # meaning; rise(s)/fall(s) match clean 0->1 / 1->0 records only.
         #
         # Emission is per-record, so an event variable still counts each
         # trigger and an intra-tick 0->1->0 run still exposes each transition
@@ -5161,7 +5404,7 @@ def cmd_search(vcd, args):
         multi_clauses = []      # clauses requiring several signals to coincide
         by_edge_sid = {}        # sid -> single-edge clauses that sid can fire
         for cl in clauses:
-            edge_sids = [c['sid'] for c in cl if c['kind'] == 'changed']
+            edge_sids = [c['sid'] for c in cl if c['kind'] in _EDGE_KINDS]
             if len(edge_sids) > 1:
                 multi_clauses.append(cl)
             else:
@@ -5172,40 +5415,41 @@ def cmd_search(vcd, args):
             # A change is an event-var trigger (every record counts) or a real
             # value transition; a first observation (prev is None) is not a
             # change, matching the pre-1.3.20 contract.
-            tick_changed = set()
+            records_by_sid = {}
             edges = []
             for gsid, gprev, gval, gkind in group:
                 if gkind == 'event' or (gprev is not None and gprev != gval):
-                    tick_changed.add(gsid)
                     if gsid in changed_set:
-                        edges.append((gsid, gval))
+                        records_by_sid.setdefault(gsid, []).append((gprev, gval))
+                        edges.append((gsid, gprev, gval))
                 state[gsid] = gval
             if not edges:
                 continue
 
-            fired = []      # (ov_sid, ov_val) per emitted row
-            for esid, edge_val in edges:
+            fired = []      # ov_map ({sid: val}) per emitted row
+            for esid, eprev, edge_val in edges:
                 for cl in by_edge_sid.get(esid, ()):
-                    if _conditions_hold(state, cl, tick_changed, esid, edge_val):
-                        fired.append((esid, edge_val))
+                    if _conditions_hold(state, cl, esid, eprev, edge_val):
+                        fired.append({esid: edge_val})
                         break
             for cl in multi_clauses:
-                if not _conditions_hold(state, cl, tick_changed):
+                cl_ov = _match_multi_edge_clause(state, cl, records_by_sid)
+                if cl_ov is None:
                     continue
-                edge_sids = {c['sid'] for c in cl if c['kind'] == 'changed'}
-                if not any(sid in edge_sids and
-                           _conditions_hold(state, cl, tick_changed, sid, val)
-                           for sid, val in fired):
-                    fired.insert(0, (None, None))
-                    break
-            for ov_sid, ov_val in fired:
+                check_sids = set(show_sids) | set(cl_ov)
+                if any(all(row_ov.get(s, state.get(s)) == cl_ov.get(s, state.get(s))
+                           for s in check_sids)
+                       for row_ov in fired):
+                    continue
+                fired.append(cl_ov)
+            for ov_map in fired:
                 total += 1
                 if limit != 0 and len(events) >= limit:
                     truncated = True
                     stop = True
                     break
                 values, meta = _show_values(vcd, state, show_sids, verbose,
-                                            ov_sid, ov_val)
+                                            ov_map=ov_map)
                 event = {'time_ticks': gt, 'time_h': fmt_time(gt, ts),
                          'values': values}
                 if verbose:
@@ -20569,10 +20813,10 @@ def main():
     _add_common(sp)
     _add_output(sp)
     sp.add_argument('--condition', metavar='COND', required=True, action='append',
-                    help='comma-separated AND terms: SIG=VAL, SIG!=VAL, or changed(SIG); '
-                         '!= does not match x/z/undef. Repeat the flag to OR the clauses '
-                         '(there is no in-string OR). A changed(SIG) term switches to event '
-                         'mode; then every clause must carry one')
+                    help='comma-separated AND terms: SIG=VAL, SIG!=VAL, changed(SIG), rise(SIG), '
+                         'or fall(SIG); != does not match x/z/undef. Repeat the flag to OR the '
+                         'clauses (there is no in-string OR). Any changed/rise/fall term switches '
+                         'to event mode; then every clause must carry one')
     sp.add_argument('--show', metavar='PAT1,PAT2,...', type=_normalize_filter_patterns,
                     help='signals to display while the condition holds; output segments split when shown values change')
     sp.add_argument('--changed', metavar='PATTERN', default=None,

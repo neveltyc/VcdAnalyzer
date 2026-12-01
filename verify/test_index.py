@@ -104,11 +104,16 @@ def test_indexed_commands_match_plain(tmp_path):
         try:
             chosen = next((info['path'] for sid, info in sorted(raw.signals.items())
                            if raw._sid_kind[sid] in ('scalar', 'vector')), None)
+            chosen_scalar = next((info['path'] for sid, info in sorted(raw.signals.items())
+                                  if raw._sid_kind[sid] == 'scalar'), None)
             specs = [('dump', {}), ('summary', {}),
                      ('snapshot', {'at': '10'}), ('compare', {'at': '10,20'})]
             if chosen is not None:
                 specs.append(('search', {'condition': [chosen + '=0']}))
                 specs.append(('search', {'condition': ['changed(' + chosen + ')']}))
+            if chosen_scalar is not None:
+                specs.append(('search', {'condition': ['rise(' + chosen_scalar + ')']}))
+                specs.append(('search', {'condition': ['fall(' + chosen_scalar + ')']}))
             for command, extra in specs:
                 merged = vars(options).copy()
                 merged.update(extra)

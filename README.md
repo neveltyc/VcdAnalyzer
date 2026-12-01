@@ -211,20 +211,23 @@ and on every Python version.
   goes to stderr. A missing or unparseable `$timescale` falls back to 1ps with
   a stderr warning.
 - **`search` conditions are AND clauses; repeating `--condition` ORs them.**
-  One `--condition` is a comma-separated AND list of `SIG=VAL`, `SIG!=VAL`, or
-  `changed(SIG)` terms. Repeat the flag and the search holds wherever *any*
-  clause holds (OR-of-ANDs) — one clause per channel to find when any
-  handshakes. There is no in-string OR: `|` and `OR` inside a condition are
-  ordinary text and are rejected, so a mis-typed boolean is an error rather
-  than a confident empty result.
-- **`changed(SIG)` is an edge predicate**, true at exactly the ticks where SIG
-  transitions, and it switches `search` to event mode (instants instead of
-  intervals). Every clause must then carry one, or none may. Level terms in
-  the clause read the tick's **settled** state, so the answer never depends on
-  the order same-tick records happen to be written in; the transitioning
-  signal itself reads the value it took **at that edge**, so
-  `"changed(s),s=1"` means "rising edge of s". `changed(a),changed(b)` asks for
-  both to transition on one tick.
+  One `--condition` is a comma-separated AND list of `SIG=VAL`, `SIG!=VAL`,
+  `changed(SIG)`, `rise(SIG)`, or `fall(SIG)` terms. Repeat the flag and the
+  search holds wherever *any* clause holds (OR-of-ANDs) — one clause per
+  channel to find when any handshakes. There is no in-string OR: `|` and `OR`
+  inside a condition are ordinary text and are rejected, so a mis-typed boolean
+  is an error rather than a confident empty result.
+- **`changed(SIG)`, `rise(SIG)`, and `fall(SIG)` are edge predicates**, switching
+  `search` to event mode (instants instead of intervals). Every clause must
+  then carry one, or none may. `changed(SIG)` fires on any genuine transition;
+  `rise(SIG)` and `fall(SIG)` require a 1-bit logic signal and match clean
+  `0->1` and `1->0` edges only (excluding `x`/`z`, matching `summary`'s
+  `rise_count`/`fall_count`). Multiple edge terms in one clause (such as
+  `rise(req),rise(ack)`) require all of them to occur on one tick. Level terms
+  in the clause read the tick's **settled** state, so the answer never depends
+  on the order same-tick records happen to be written in; the transitioning
+  signal itself reads the value it took **at that edge** (note `"changed(s),s=1"`
+  also matches `x->1` and `z->1`; use `rise(s)` for strict `0->1`).
 - **Condition matching follows a signal's declared type.** A real/realtime
   signal is compared numerically (`dac=3.14`, `dac=100`), never as a bit
   string — its `%g` text would otherwise read as binary, making `dac=4` match

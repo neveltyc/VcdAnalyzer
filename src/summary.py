@@ -62,9 +62,9 @@ def _summary_rows(vcd, t0, t1, sids):
     baseline = {}
     stats = {}
 
-    def _make_stats(info, init_val):
-        # rise/fall apply to 1-bit levels; an event variable has no level.
-        is_scalar = info['width'] == 1 and info.get('type') != 'event'
+    def _make_stats(sid, init_val):
+        # rise/fall apply to 1-bit logic scalars only (not events or width-1 reals).
+        is_scalar = vcd._sid_kind[sid] == 'scalar'
         return {
             'changes': 0, 'first_at': None, 'last_at': None,
             'initial': init_val, 'last': init_val,
@@ -88,10 +88,10 @@ def _summary_rows(vcd, t0, t1, sids):
             if init_val is None and prev is None and not is_event:
                 # First observation inside the window: it defines the signal,
                 # it is not a transition (same rule as search changed()).
-                stats[sid] = _make_stats(vcd.signals[sid], val)
+                stats[sid] = _make_stats(sid, val)
                 stats[sid]['defined_at'] = t
                 continue
-            stats[sid] = _make_stats(vcd.signals[sid], init_val)
+            stats[sid] = _make_stats(sid, init_val)
 
         s = stats[sid]
         # Count genuine transitions only. prev (carried by the transition
@@ -126,7 +126,7 @@ def _summary_rows(vcd, t0, t1, sids):
 
     # Signals that were in baseline but had no in-window events (static).
     for sid, val in baseline.items():
-        stats[sid] = _make_stats(vcd.signals[sid], val)
+        stats[sid] = _make_stats(sid, val)
 
     rows = []
     for sid in sorted(stats, key=lambda x: vcd.signals[x]['path']):

@@ -190,15 +190,18 @@ python vcd_analyzer.py --limit 0 dump sim.vcd --filter 'u_dma.*' -o dma_changes.
   tick 的整数倍时会四舍五入并在 stderr 给出警告。缺少或无法解析 `$timescale`
   时按 1ps 处理，并在 stderr 警告。
 - **`search` 的条件是 AND 子句，重复 `--condition` 即 OR。** 一个 `--condition`
-  是逗号分隔的 AND 项列表，每项是 `SIG=VAL`、`SIG!=VAL` 或 `changed(SIG)`。
-  重复该标志后，任一子句成立的时刻即成立（OR-of-ANDs）——每个通道写一个子句，
+  是逗号分隔的 AND 项列表，每项是 `SIG=VAL`、`SIG!=VAL`、`changed(SIG)`、`rise(SIG)`
+  或 `fall(SIG)`。重复该标志后，任一子句成立的时刻即成立（OR-of-ANDs）——每个通道写一个子句，
   就能找出"任意通道握手"的时刻。**不支持串内 OR**：条件字符串里的 `|` 和 `OR`
   是普通文本并会被拒绝，所以误写的布尔表达式会报错，而不是给出一个看似确定的空结果。
-- **`changed(SIG)` 是边沿谓词**，在 SIG 跳变的那些时刻为真，并把 `search` 切换到
-  event 模式（报告时刻而非区间）。此时要么每个子句都带一个，要么都不带。
-  子句里的 level 项读取该 tick 的**结算态**，所以结果不依赖同刻记录的书写顺序；
-  而正在跳变的那个信号读取它**在该边沿上取到的值**，因此 `"changed(s),s=1"`
-  仍然表示"s 的上升沿"。`changed(a),changed(b)` 要求两者在同一 tick 跳变。
+- **`changed(SIG)`、`rise(SIG)` 与 `fall(SIG)` 是边沿谓词**，把 `search` 切换到
+  event 模式（报告时刻而非区间）。此时要么每个子句都带一个边沿项，要么都不带。
+  `changed(SIG)` 在信号发生任何真实跳变时为真；`rise(SIG)` 和 `fall(SIG)` 仅支持
+  1-bit 逻辑信号，严格匹配干净的 `0->1` 和 `1->0` 边沿（排除 `x`/`z`，与 `summary`
+  的 `rise_count`/`fall_count` 一致）。同一子句写多个边沿项（如 `rise(req),rise(ack)`）
+  要求它们在同一 tick 发生。子句里的 level 项读取该 tick 的**结算态**，所以结果不依赖
+  同刻记录的书写顺序；正在跳变的那个信号读取它**在该边沿上取到的值**（注意
+  `"changed(s),s=1"` 也会匹配 `x->1` 与 `z->1`，严格 `0->1` 请用 `rise(s)`）。
 - **条件匹配依据信号的声明类型。** real/realtime 信号按数值比较
   （`dac=3.14`、`dac=100`），绝不按位串——否则它的 `%g` 文本会被读成二进制，
   使 `dac=4` 匹配上一个值为 100.0 的 real。event 变量没有电平，

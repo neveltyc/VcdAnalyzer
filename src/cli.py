@@ -110,10 +110,10 @@ def main():
     _add_common(sp)
     _add_output(sp)
     sp.add_argument('--condition', metavar='COND', required=True, action='append',
-                    help='comma-separated AND terms: SIG=VAL, SIG!=VAL, or changed(SIG); '
-                         '!= does not match x/z/undef. Repeat the flag to OR the clauses '
-                         '(there is no in-string OR). A changed(SIG) term switches to event '
-                         'mode; then every clause must carry one')
+                    help='comma-separated AND terms: SIG=VAL, SIG!=VAL, changed(SIG), rise(SIG), '
+                         'or fall(SIG); != does not match x/z/undef. Repeat the flag to OR the '
+                         'clauses (there is no in-string OR). Any changed/rise/fall term switches '
+                         'to event mode; then every clause must carry one')
     sp.add_argument('--show', metavar='PAT1,PAT2,...', type=_normalize_filter_patterns,
                     help='signals to display while the condition holds; output segments split when shown values change')
     sp.add_argument('--changed', metavar='PATTERN', default=None,

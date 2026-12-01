@@ -42,7 +42,7 @@ User wants to know...
 │   └─ search         → condition-based search with three sub-modes:
 │       ├─ interval   → time ranges where condition is true (no --show)
 │       ├─ segment    → intervals + observed signal values (with --show)
-│       └─ event      → per-transition snapshots (with a changed(SIG) term)
+│       └─ event      → per-transition snapshots (with changed/rise/fall)
 └─ "This dump is GB-scale and I will query it repeatedly"
     └─ index          → build the .vcidx sidecar once (or let the first
                         query build it in the background); all later
@@ -163,7 +163,7 @@ the index would exceed 2% of the dump).
 
 This is the most powerful command. Mode is selected by which options are present:
 
-#### Interval mode (no `--show`, no `changed()`)
+#### Interval mode (no `--show`, no edge term)
 
 "When is the condition true?"
 
@@ -186,27 +186,32 @@ Returns `segments[]` with `begin_h`, `end_h`, `values: {path: formatted_value}`.
 
 **This is the primary tool for protocol transaction extraction** — e.g., capturing every AXI handshake with its address and length.
 
-**Important:** the JSON output key differs by mode — `intervals` (no `--show`/`changed()`), `segments` (with `--show`), `events` (with a `changed()` term). Always check the `mode` field.
+**Important:** the JSON output key differs by mode — `intervals` (no `--show` or edge term), `segments` (with `--show`, no edge term), `events` (with `changed()`, `rise()`, or `fall()`). Always check the `mode` field.
 
-#### Event mode (with a `changed(SIG)` term)
+#### Event mode (with `changed(SIG)`, `rise(SIG)`, or `fall(SIG)`)
 
 "Show me a snapshot each time a specific signal transitions, while the condition holds."
 
 ```bash
 python3 vcd_analyzer.py --json search <file> --condition "changed(data_out),valid=1" --show data_out,valid
+python3 vcd_analyzer.py --json search <file> --condition "rise(clk),valid=1" --show data_out
 ```
 
 Returns `events[]` with `time_ticks`, `time_h`, `values: {path: formatted_value}`, plus a `changed[]` array echoing the resolved edge signals.
 
-An event fires for each genuine transition of a `changed()` signal (not initial assignment, not a same-value re-dump, not `t=0` initialization) while the rest of that clause holds. If `--show` is omitted, the `changed()` signals become the show list.
+An event fires for each qualifying transition of an edge signal (not initial assignment, not a same-value re-dump, not `t=0` initialization) while the rest of that clause holds:
+- **`changed(SIG)`** fires on any genuine transition (and on each trigger of an `event` variable).
+- **`rise(SIG)`** and **`fall(SIG)`** require a **1-bit logic signal** and match strict **`0→1`** and **`1→0`** transitions only — transitions involving `x` or `z` (`x→1`, `z→1`, `x→0`, `z→0`) do not match, matching `summary`'s `rise_count`/`fall_count`.
 
-- **`changed(a),changed(b)`** requires both to transition on the **same tick**, and reports that tick once.
-- **Level terms read the tick's settled state**, so the result never depends on the order same-tick records happen to be written in. The transitioning signal itself reads the value it took **at that edge**, so `"changed(s),s=1"` means "rising edge of s" and `"changed(s),s!=0"` reports a 0→1 edge.
-- **Every clause must carry a `changed()` term, or none may.** Mixing is an error: a `changed()` clause fires at ticks while a level-only clause spans time.
+If `--show` is omitted, the edge signals become the show list.
+
+- **Multiple edge terms in one clause** (`changed(a),changed(b)` or `rise(req),rise(ack)`) require all of them to occur on the **same tick**, and report that tick once.
+- **Level terms read the tick's settled state**, so the result never depends on the order same-tick records happen to be written in. The transitioning signal itself reads the value it took **at that edge** — note `"changed(s),s=1"` (or `s!=0`) also matches `x→1` and `z→1`, so use `rise(s)` / `fall(s)` when you want strict `0→1` / `1→0` edges.
+- **Every clause must carry an edge term (`changed()`, `rise()`, or `fall()`), or none may.** Mixing is an error: an edge clause fires at ticks while a level-only clause spans time.
 
 ### Condition syntax
 
-One `--condition` is a comma-separated **AND** clause. Each term is `SIGNAL=VALUE`, `SIGNAL==VALUE`, `SIGNAL!=VALUE`, or `changed(SIGNAL)`.
+One `--condition` is a comma-separated **AND** clause. Each term is `SIGNAL=VALUE`, `SIGNAL==VALUE`, `SIGNAL!=VALUE`, `changed(SIGNAL)`, `rise(SIGNAL)`, or `fall(SIGNAL)`.
 
 - Signal pattern must match **exactly one** signal (use `list` first to find the right path).
 - Values: decimal (`5`, `255`), hex (`0xff`), binary (`b1010`, `0b1010`), 4-state (`b1x0z`), the literal `x`/`z`, or a real number (`3.14`, `1e-9`).
@@ -353,8 +358,10 @@ Errors go to stderr and exit with code 2. The error message is a single human-re
 | `condition signal pattern 'X' matches no signals` | Signal name not found | Use `list` to find correct path |
 | `condition signal pattern 'X' matches N signals` | Ambiguous pattern | Use full path from `list` output |
 | `invalid target 'X'` | Target the tool cannot use, often a mis-typed in-string OR | Repeat `--condition` to OR; write a decimal/hex/binary/4-state/real value |
-| `... has no level; use changed(...)` | Level comparison on an event variable | Ask `changed(SIG)` instead |
-| `cannot mix changed() and level-only --condition clauses` | Some clauses have an edge term, some do not | Give every clause a `changed()` term, or run two searches |
+| `... has no level; use changed(...)` | Level comparison or `rise()`/`fall()` on an event variable | Ask `changed(SIG)` instead |
+| `... requires a 1-bit logic signal` | `rise()`/`fall()` on a multi-bit vector or real signal | Use `changed(SIG)` or pick a 1-bit signal |
+| `cannot combine ... in one AND clause` / `... conflicts with rise(...)` | Contradictory or duplicate edge/level terms on one signal (e.g. `rise(s),fall(s)` or `rise(s),s=0`) | Repeat `--condition` to OR edges, or remove the conflicting term |
+| `cannot mix changed()/rise()/fall() and level-only --condition clauses` | Some clauses have an edge term, some do not | Give every clause an edge term, or run two searches |
 | `--changed was removed` | Pre-1.5.0 flag | Write `--condition "changed(SIG)"` |
 | `end time must be >= begin time` | Reversed time range | Swap begin/end |
 | `cannot open VCD file` | File not found | Check path |

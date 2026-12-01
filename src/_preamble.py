@@ -37,7 +37,8 @@ Argument formats:
   --end T         End time, same format as --begin. Omit for no upper bound
   --at T          Time point for snapshot. For compare: two points comma-separated: --at 17.5us,17.7us
   --condition C   One comma-separated AND clause. Each term is a level comparison
-                  (SIG=VAL, SIG==VAL, SIG!=VAL) or the edge predicate changed(SIG).
+                  (SIG=VAL, SIG==VAL, SIG!=VAL) or an edge predicate (changed(SIG),
+                  rise(SIG), fall(SIG)).
                   Condition signal patterns must match exactly one signal.
                   SIG!=VAL does not match x/z/undef; use SIG=x to search unknown.
                   Values: decimal 5, hex 0x5, binary b0101, 4-state b1x0z, real 3.14.
@@ -54,17 +55,20 @@ Argument formats:
   --show K1,K2    Optional associated signals to display while condition holds;
                   segment mode splits whenever shown values change.
 
-  changed(SIG)    An edge predicate term, true at exactly the ticks where SIG
-                  transitions. It switches search to event mode (instants, not
-                  intervals); every clause must then carry one, or none may.
-                  First observed values and t=0 initialization are not transitions;
-                  VCD event variables count each trigger. With no --show, event
-                  mode shows the changed() signals.
-                  changed(a),changed(b) requires both to transition on one tick.
+  changed(SIG)    Edge predicate terms. Any edge term switches search to event mode
+  rise(SIG)       (instants, not intervals); every clause must then carry one, or
+  fall(SIG)       none may. changed(SIG) fires on any genuine transition (first
+                  observed values and t=0 initialization are not transitions; VCD
+                  event variables count each trigger). rise(SIG) and fall(SIG)
+                  require a 1-bit logic signal and match clean 0->1 and 1->0
+                  transitions only (excluding x/z, matching summary's rise_count
+                  and fall_count). With no --show, event mode shows the edge
+                  signals. Multiple edge terms in one clause (e.g. rise(req),rise(ack))
+                  require all of them to occur on the same tick.
                   Level terms in the clause read the tick's SETTLED state, so the
                   answer does not depend on the order same-tick records happen to
                   be written in; the transitioning signal itself reads the value it
-                  took AT that edge, so "changed(s),s=1" means "rising edge of s".
+                  took AT that edge.
 
 Examples:
   vcd_analyzer info sim.vcd

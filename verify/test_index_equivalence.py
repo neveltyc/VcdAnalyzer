@@ -166,11 +166,16 @@ def _commands_equal(raw, idx, path):
             'condition': [], 'show': []}
     chosen = next((i['path'] for s, i in sorted(raw.signals.items())
                    if raw._sid_kind[s] in ('scalar', 'vector', 'real')), None)
+    chosen_scalar = next((i['path'] for s, i in sorted(raw.signals.items())
+                          if raw._sid_kind[s] == 'scalar'), None)
     specs = [('dump', {}), ('summary', {}), ('snapshot', {'at': '10'}),
              ('compare', {'at': '0,20'})]
     if chosen is not None:
         specs.append(('search', {'condition': [chosen + '=0']}))
         specs.append(('search', {'condition': ['changed(' + chosen + ')']}))
+    if chosen_scalar is not None:
+        specs.append(('search', {'condition': ['rise(' + chosen_scalar + ')']}))
+        specs.append(('search', {'condition': ['fall(' + chosen_scalar + ')']}))
     for command, extra in specs:
         opts = argparse.Namespace(**{**base, **extra})
 

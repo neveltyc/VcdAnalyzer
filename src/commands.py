@@ -207,8 +207,9 @@ def cmd_summary(vcd, args):
         for sid in undef_sids:
             info = vcd.signals[sid]
             ordered.append({'kind': 'undefined', 'path': info['path'], 'value': None,
-                            'changes': 0, 'rise_count': 0 if info['width'] == 1 else None,
-                            'fall_count': 0 if info['width'] == 1 else None,
+                            'changes': 0,
+                            'rise_count': 0 if vcd._sid_kind[sid] == 'scalar' else None,
+                            'fall_count': 0 if vcd._sid_kind[sid] == 'scalar' else None,
                             'init': '(undef)', 'last': '(undef)',
                             '_width': info['width'], '_type': info.get('type', 'wire')})
     limit = _limit(args)
@@ -366,26 +367,25 @@ def cmd_search(vcd, args):
 
     clauses = _resolve_clauses(vcd, args.condition)
 
-    # Mode split: a clause carrying a changed() term describes ticks (event
+    # Mode split: a clause carrying an edge term describes ticks (event
     # mode); one without describes spans (interval/segment mode). The two row
     # shapes cannot merge, so mixing is a usage error rather than a silent
     # pick of one.
-    with_changed = [cl for cl in clauses
-                    if any(c['kind'] == 'changed' for c in cl)]
-    if with_changed and len(with_changed) < len(clauses):
+    with_edge = [cl for cl in clauses
+                 if any(c['kind'] in _EDGE_KINDS for c in cl)]
+    if with_edge and len(with_edge) < len(clauses):
         raise _ConditionParseError(
-            'cannot mix changed() and level-only --condition clauses: a changed() '
-            'clause fires at ticks (event mode) while a level-only clause spans '
-            'time (interval mode); give every clause a changed() term, or run two '
-            'searches')
-    event_mode = bool(with_changed)
+            'cannot mix changed()/rise()/fall() and level-only --condition clauses: '
+            'an edge clause fires at ticks (event mode) while a level-only clause spans '
+            'time (interval mode); give every clause an edge term, or run two searches')
+    event_mode = bool(with_edge)
     changed_sids = sorted(
-        {c['sid'] for cl in clauses for c in cl if c['kind'] == 'changed'},
+        {c['sid'] for cl in clauses for c in cl if c['kind'] in _EDGE_KINDS},
         key=lambda sid: vcd.signals[sid]['path'])
 
     show_sids = _resolve_show_sids(vcd, args.show)
     if event_mode and not show_sids:
-        # Event mode with no --show: watch the changed() signals themselves.
+        # Event mode with no --show: watch the edge signals themselves.
         show_sids = list(changed_sids)
 
     # Cost scales with the distinct signals referenced, not the clause count.
@@ -406,10 +406,10 @@ def cmd_search(vcd, args):
         # independent of the order records happen to be written in — IEEE 1364
         # fixes neither the order nor the count of value_changes within one
         # simulation_time, so a level term decided halfway through a tick was
-        # reading an artifact of the writer. The transitioning signal is read
-        # at the value it took AT that edge, since the order of one signal's
-        # own records is the delta-cycle sequence and does carry meaning; that
-        # is what keeps `changed(s),s=1` meaning "rising edge of s".
+        # reading an artifact of the writer. The transitioning signal is judged
+        # on that record's own (prev -> val) transition, since the order of one
+        # signal's own records is the delta-cycle sequence and does carry
+        # meaning; rise(s)/fall(s) match clean 0->1 / 1->0 records only.
         #
         # Emission is per-record, so an event variable still counts each
         # trigger and an intra-tick 0->1->0 run still exposes each transition
@@ -429,7 +429,7 @@ def cmd_search(vcd, args):
         multi_clauses = []      # clauses requiring several signals to coincide
         by_edge_sid = {}        # sid -> single-edge clauses that sid can fire
         for cl in clauses:
-            edge_sids = [c['sid'] for c in cl if c['kind'] == 'changed']
+            edge_sids = [c['sid'] for c in cl if c['kind'] in _EDGE_KINDS]
             if len(edge_sids) > 1:
                 multi_clauses.append(cl)
             else:
@@ -440,40 +440,41 @@ def cmd_search(vcd, args):
             # A change is an event-var trigger (every record counts) or a real
             # value transition; a first observation (prev is None) is not a
             # change, matching the pre-1.3.20 contract.
-            tick_changed = set()
+            records_by_sid = {}
             edges = []
             for gsid, gprev, gval, gkind in group:
                 if gkind == 'event' or (gprev is not None and gprev != gval):
-                    tick_changed.add(gsid)
                     if gsid in changed_set:
-                        edges.append((gsid, gval))
+                        records_by_sid.setdefault(gsid, []).append((gprev, gval))
+                        edges.append((gsid, gprev, gval))
                 state[gsid] = gval
             if not edges:
                 continue
 
-            fired = []      # (ov_sid, ov_val) per emitted row
-            for esid, edge_val in edges:
+            fired = []      # ov_map ({sid: val}) per emitted row
+            for esid, eprev, edge_val in edges:
                 for cl in by_edge_sid.get(esid, ()):
-                    if _conditions_hold(state, cl, tick_changed, esid, edge_val):
-                        fired.append((esid, edge_val))
+                    if _conditions_hold(state, cl, esid, eprev, edge_val):
+                        fired.append({esid: edge_val})
                         break
             for cl in multi_clauses:
-                if not _conditions_hold(state, cl, tick_changed):
+                cl_ov = _match_multi_edge_clause(state, cl, records_by_sid)
+                if cl_ov is None:
                     continue
-                edge_sids = {c['sid'] for c in cl if c['kind'] == 'changed'}
-                if not any(sid in edge_sids and
-                           _conditions_hold(state, cl, tick_changed, sid, val)
-                           for sid, val in fired):
-                    fired.insert(0, (None, None))
-                    break
-            for ov_sid, ov_val in fired:
+                check_sids = set(show_sids) | set(cl_ov)
+                if any(all(row_ov.get(s, state.get(s)) == cl_ov.get(s, state.get(s))
+                           for s in check_sids)
+                       for row_ov in fired):
+                    continue
+                fired.append(cl_ov)
+            for ov_map in fired:
                 total += 1
                 if limit != 0 and len(events) >= limit:
                     truncated = True
                     stop = True
                     break
                 values, meta = _show_values(vcd, state, show_sids, verbose,
-                                            ov_sid, ov_val)
+                                            ov_map=ov_map)
                 event = {'time_ticks': gt, 'time_h': fmt_time(gt, ts),
                          'values': values}
                 if verbose:

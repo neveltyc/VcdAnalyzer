@@ -75,7 +75,7 @@ python vcd_analyzer.py index sim.vcd
 | 七个查询命令、输出与语义 | 完全一致 | 完全一致 |
 | 巨型文件的索引加速 | ✅ 自动构建、自动使用 | ❌ `index` 命令明确提示改用完整版 |
 | 多核原生索引构建器 | ✅ 内嵌（arm64/x86-64 Linux、arm64 macOS、x86-64 Windows） | 纯 Python |
-| 文件大小 | 约 1.6 MB | 约 180 KB |
+| 文件大小 | 约 1.6 MB | 约 200 KB |
 | 环境要求 | Python 3.8+（Linux 需 glibc ≥ 2.17） | Python 3.8+ |
 
 ```bash
@@ -106,8 +106,7 @@ python vcd_analyzer.py --version
 | `search` | 条件搜索：找出条件成立的区间，可选观察关联信号 |
 | `index` | 构建可选的 `.vcidx` 索引，让巨型文件的点查询瞬间完成（完整版） |
 
-所有命令支持 `--begin` / `--end` 时间窗口（带单位：`fs`/`ps`/`ns`/`us`/`ms`/`s`），
-`--filter` 完整路径精确匹配、子串或通配符过滤，以及 `--json` 结构化输出。
+所有命令支持 `--json` 结构化输出；时间窗命令（`dump`/`summary`/`search`）支持 `--begin` / `--end` 时间窗口（带单位：`fs`/`ps`/`ns`/`us`/`ms`/`s`）；`list`/`dump`/`summary`/`snapshot`/`compare` 支持 `--filter` 完整路径精确匹配、子串或通配符过滤。
 `search` 找到结果退出码为 0，没找到为 1；出错为 2。
 
 运行 `python vcd_analyzer.py --help` 查看完整参考。
@@ -147,7 +146,7 @@ python vcd_analyzer.py --limit 0 dump sim.vcd --filter 'u_dma.*' -o dma_changes.
   就快了。更小的文件不会被自动处理（纯扫描几秒内就能回答）；需要时可用
   `index` 对任意大小的文件显式构建。
   `--output PATH` 可存到别处（PATH 必须以 `.vcidx` 结尾）并软链接回
-  `<file>.vcidx`；绝不删除已存在的普通文件，链接/构建失败只报告不致命。
+  `<file>.vcidx`；绝不删除已存在的普通文件，链接失败仅警告不致命。
 - **查询自动使用**新鲜的索引；输出完全一致，只是更快（分钟级点查询变亚秒级）。
   `--begin`/`--end` 时间窗只读可能含有所选信号变化的块（用的就是纯扫描的
   解析器），再加上窗口前的状态——即使窗口覆盖整个文件，开销也与纯扫描相当。
@@ -169,7 +168,7 @@ python vcd_analyzer.py --limit 0 dump sim.vcd --filter 'u_dma.*' -o dma_changes.
 - 无内嵌原生库的平台上，后台自动构建默认关闭（只会跑慢得多的纯
   Python 路径）——`index` 命令仍可用，并会说明所用机制。
 - 环境变量：`VCD_ANALYZER_AUTO_INDEX=0` 关闭后台构建，
-  `VCD_ANALYZER_NO_INDEX=1` 完全禁用索引，
+  `VCD_ANALYZER_NO_INDEX=1` 禁用索引读取，
   `VCD_ANALYZER_INDEX_THREADS=N` 限制原生构建线程数（默认 min(4, 核数)）。
 - 精简版没有这些功能，遇到会明确报错说明。
 
@@ -214,7 +213,8 @@ python vcd_analyzer.py --limit 0 dump sim.vcd --filter 'u_dma.*' -o dma_changes.
 ## 单文件，零依赖
 
 两个版本都是单文件、零第三方 Python 依赖。完整版额外内嵌压缩的原生构建库，
-运行时经 C ABI 加载，平台不匹配时自动回退纯 Python。不需要 `pip install`，
+运行时经 C ABI 加载并做校验和验证，平台不匹配时自动回退纯 Python；精简版
+`vcd_analyzer_lite.py` 为纯 Python 实现。不需要 `pip install`，
 不需要虚拟环境——随便放到 Python 3.8+ 环境里就能跑。
 
 ## 项目结构
@@ -228,7 +228,7 @@ native/               Rust 索引构建器 crate + 交叉编译脚本
 verify/               pytest + unittest 测试套件
 verify/fixtures/      脱敏 VCD 测试波形（不含任何私有路径）
 verify/samples/       真实 GitHub VCD 样本，用于冒烟测试
-.github/workflows/    CI：发行文件与 src/ 一致、原生库与重新构建结果一致、3.8-3.13 测试
+.github/workflows/    CI：发行文件与 src/ 一致、原生库与重新构建结果一致、lint、3.8/3.13 测试
 CHANGELOG.md          简洁变更日志，含详细发行说明链接
 ```
 
@@ -242,9 +242,13 @@ docstring、版本与全部 import；其余按 `_make.py` 中的 Part 编号）�
 python _make.py        # 重建 vcd_analyzer.py 与 vcd_analyzer_lite.py
 ```
 
-CI 会拒绝发行文件与 `src/` 不一致的提交，并在每次 push 时跑全量测试
-（Linux/macOS/Windows，Python 3.8-3.13）；本地先跑测试是可选的。
-只有 `_preamble.py` 可以包含模块级 import——各部分共享同一个命名空间。
+CI 会拒绝发行文件与 `src/` 不一致的提交，对 `src/` 和发行文件跑 lint，并在每次
+push 时跑全量测试（Linux/macOS/Windows，Python 3.8 与 3.13）；本地先跑测试是可选的。
+只有 `_preamble.py` 可以包含模块级 import——各部分共享同一个命名空间，并由
+`_make.py --check` 强制校验。
+
+两个变体由同一套 `src/` 拼装（仅 Part 4 槽位不同：精简版放入显式桩模块，遇到索引
+相关调用直接清晰报错），绝不静默分叉——`_make.py --check` 与 CI 共同拦截漂移。
 
 没有 `native/dist/` 时，`_make.py` 会复用 `vcd_analyzer.py` 中已内嵌的库，
 因此只改 Python 不需要 Rust 工具链。原生库用锁定的工具链构建
@@ -280,7 +284,7 @@ python -m unittest discover -s verify -p "test_cli.py"
 ## Agent 技能
 
 仓库内置了 [skill/SKILL.md](skill/SKILL.md)，专为 AI 编程 Agent 设计（Codex、Claude Code 等）。
-直接从仓库安装即可 — Agent 会自动掌握全部七个命令的用法、根据任务选择正确的命令、
+直接从仓库安装即可 — Agent 会自动掌握全部八个命令的用法、根据任务选择正确的命令、
 解析 JSON 输出，并遵循成熟的调试工作流。
 
 技能涵盖完整命令参考、决策树、五个工作流模式、条件语法、错误恢复和环境变量调优。

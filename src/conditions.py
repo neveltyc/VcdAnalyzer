@@ -186,9 +186,9 @@ def _mask_cared_bits(value, mask, width):
     comparison -- equality and the `!=` unknown rule -- goes through here.
     Returns [(value_bit, mask_bit), ...], or None when the value is not a
     4-state bit string. A value bit above its declared width does not exist and
-    reads as 0, so an over-wide mask with a 1/x/z there (left in place by
-    _fit_target_to_width) can never be equal, and `!=` holds once the cared
-    bits are known -- the same answer the excess-bit rule always gave.
+    reads as 0, so an over-wide mask with a 1/x/z there (rejected at resolve
+    time by _fit_target_to_width; handled defensively here for direct callers)
+    can never be equal, and `!=` holds once the cared bits are known.
     """
     if not _is_4state_bits(value):
         return None

@@ -2,7 +2,7 @@
 # Part 4: Index sidecar — full variant only (this is the lite build)
 # ================================================================
 #
-# vcd_analyzer_lite.py is the pure-Python build with 1.5.6 behavior:
+# vcd_analyzer_lite.py is the pure-Python build (same query behavior, no index):
 # no index sidecars are read, built or refreshed here. The Part-4 slot is
 # occupied by this stub so the rest of the file (commands, CLI) assembles
 # unchanged against either variant. Anything index-related a user tries

@@ -82,7 +82,7 @@ MAX_FILTER_WILDCARDS = 16
 MAX_INT_DIGITS = 100              # any int-from-string in header (width, bit idx, msb/lsb)
 MAX_SIGNAL_WIDTH = MAX_REASSEMBLE_BITS  # max bits per single $var declaration
 MAX_VALUE_ARG_LEN = MAX_SIGNAL_WIDTH + 2  # target value string, allows b<MAX_SIGNAL_WIDTH bits>
-MAX_DECIMAL_VALUE_DIGITS = 100  # avoid Python 3.9 int() CPU DoS on --value decimal
+MAX_DECIMAL_VALUE_DIGITS = 100  # avoid pre-3.11 int() CPU DoS on --condition decimal
 MAX_HEX_VALUE_DIGITS = max(1, (MAX_SIGNAL_WIDTH + 3) // 4)
 MAX_HEADER_BODY_TOKENS = 131072   # any $<kw>...$end section body length (metadata-only effect:
                                   # truncates $comment / $date / $version bodies; $var bodies
@@ -166,7 +166,7 @@ def _parse_timescale(text):
     we accept any positive integer for lenience. A zero, missing, or
     pathologically long number falls back to 1e-12 (1 ps) — the standard's
     default — to avoid downstream division-by-zero in parse_time and CPU
-    DoS from int() on huge digit strings (Python 3.9 is O(n^2)).
+    DoS from int() on huge digit strings (pre-3.11 is O(n^2)).
     """
     ts = _parse_timescale_strict(text)
     return 1e-12 if ts is None else ts
@@ -220,7 +220,7 @@ class _ValueParseError(_UserError, ValueError):
 
 
 class _ConditionParseError(_UserError, ValueError):
-    """Raised when search --condition / --show / --changed is invalid."""
+    """Raised when search --condition / --show is invalid."""
 
 
 class _VCDResourceError(_UserError, RuntimeError):
@@ -253,8 +253,9 @@ def _parse_vcd_timestamp_token(tok):
     exceed int64. Python 3.11+ imposes a built-in decimal digit limit on
     int(str) (sys.int_max_str_digits, default 4300) as a CPU-DoS countermeasure
     (bpo/GH-95770; no PEP - PEP 678 is the unrelated exception add_note()
-    proposal), but we target 3.9 where int(s) is O(n^2) for huge n; even on
-    3.11+ that ValueError would otherwise become an unhandled traceback.
+    proposal), but we support Python 3.8+ where pre-3.11 int(s) is O(n^2) for
+    huge n; even on 3.11+ that ValueError would otherwise become an unhandled
+    traceback.
     """
     digits = tok[1:]
     if len(digits) > MAX_TIME_ARG_LEN:
@@ -280,7 +281,7 @@ def _safe_int_digits(s):
     raises — caller decides whether to skip the declaration or raise
     _VCDResourceError with richer context.
 
-    Length cap MAX_INT_DIGITS=100 defends against the same Python 3.9
+    Length cap MAX_INT_DIGITS=100 defends against the same pre-3.11
     O(n^2) decimal-int and Python 3.11+ int_max_str_digits ValueError issues
     as _parse_vcd_timestamp_token. 100 digits is far beyond any legitimate
     bit width or index (which fit in 4 digits comfortably).

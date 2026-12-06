@@ -55,7 +55,7 @@ def main():
     sp.add_argument('file', metavar='<file>')
     sp.add_argument('--block-mib', type=int, default=None, metavar='N',
                     help='index block size in MiB, 1..4096 (default: automatic — '
-                         '1 MiB, doubled while the index would exceed 2%% of the file)')
+                         '1 MiB, doubled up to 8 MiB while the index would exceed 2%% of the file)')
     sp.add_argument('--force', action='store_true',
                     help='rebuild even if the sidecar already exists')
     sp.add_argument('--output', metavar='PATH', default=None,

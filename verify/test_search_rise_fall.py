@@ -8,7 +8,7 @@ Contracts:
 * Non-1-bit-logic targets (multi-bit vectors, synthesized bit-buses,
   `real`/`realtime` signals even when declared with width 1, and `event`
   variables) are rejected at resolve time with exit status 2.
-* Contradictory or duplicate edge/level combinations in one AND clause
+* Contradictory or redundant edge/level combinations in one AND clause
   (`rise(s),fall(s)`, `rise(s),changed(s)`, `rise(s),s=0`, `fall(s),s=1`,
   `s=0,s=1`, `s!=b?`, including via signal aliases) are rejected at resolve
   time rather than silently returning "No event".
@@ -234,6 +234,22 @@ def test_multi_edge_coincidence_values_monotonicity_and_or_combinations(tmp_path
     ]
 
     assert times(search(p, ['fall(req),fall(ack)'])) == [30]
+
+
+def test_multi_edge_dedup_is_commutative_and_show_independent(tmp_path):
+    # Tick #10: `a` pulses 0->1->0 (settled 0), `b` and `c` rise 0->1, `d` -> 5.
+    # Omitting pulsing edge signal `a` from --show must neither break OR
+    # commutativity nor change the event count compared to default --show.
+    p = write_vcd(tmp_path, minimal_vcd(
+        '$var wire 1 ! a $end\n$var wire 1 " b $end\n'
+        '$var wire 1 # c $end\n$var reg 4 $ d $end\n',
+        '#0\n0!\n0"\n0#\nb0 $\n#10\n1!\n0!\n1"\n1#\nb101 $\n'))
+    ab_bc_d = search(p, ['rise(tb.a),rise(tb.b)', 'rise(tb.b),rise(tb.c)'], show='tb.d')
+    bc_ab_d = search(p, ['rise(tb.b),rise(tb.c)', 'rise(tb.a),rise(tb.b)'], show='tb.d')
+    assert times(ab_bc_d) == times(bc_ab_d) == [10, 10]
+    a_or_bc_default = search(p, ['rise(tb.a)', 'rise(tb.b),rise(tb.c)'])
+    a_or_bc_d = search(p, ['rise(tb.a)', 'rise(tb.b),rise(tb.c)'], show='tb.d')
+    assert times(a_or_bc_default) == times(a_or_bc_d) == [10, 10]
 
 
 def test_or_clauses_and_deduplication(vcd):

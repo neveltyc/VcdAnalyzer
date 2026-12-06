@@ -79,7 +79,7 @@ Two single files, no dependencies, Python 3.8+.
 | Seven query commands, output and semantics | identical | identical |
 | Index sidecar acceleration for huge dumps | ✅ built and used automatically | ❌ `index` answers with a pointer to the full file |
 | Native multi-core index builder | ✅ embedded (arm64/x86-64 Linux, arm64 macOS, x86-64 Windows) | pure Python only |
-| File size | ~1.6 MB | ~180 KB |
+| File size | ~1.6 MB | ~200 KB |
 | Requirements | Python 3.8+ (Linux needs glibc ≥ 2.17) | Python 3.8+ |
 
 ```bash
@@ -110,8 +110,7 @@ No pip, no venv, no PyPI. Works anywhere curl and Python 3.8+ are available — 
 | `search` | Find intervals where conditions hold, optionally watching related signals |
 | `index` | Build the optional `.vcidx` sidecar that makes point queries instant on huge dumps (full variant) |
 
-All commands accept `--begin` / `--end` time windows with unit suffixes (`fs`, `ps`, `ns`, `us`, `ms`, `s`),
-`--filter` with exact-path, substring or glob patterns, and `--json` for structured output.
+All commands accept `--json` for structured output; windowed commands (`dump`, `summary`, `search`) accept `--begin` / `--end` time windows with unit suffixes (`fs`, `ps`, `ns`, `us`, `ms`, `s`), and `list` / `dump` / `summary` / `snapshot` / `compare` accept `--filter` with exact-path, substring or glob patterns.
 `search` exits 0 when it finds a match and 1 when it finds none; errors exit 2.
 
 Run `python vcd_analyzer.py --help` for the full reference.
@@ -153,7 +152,9 @@ and on every Python version.
   nothing: the first query on an unindexed dump of 10 MiB or more starts a
   background build — the next query is fast. Smaller files are never touched
   automatically (a plain scan answers them in seconds); `index` builds one
-  for any size on request.
+  for any size on request. `index --output PATH` writes the sidecar elsewhere
+  (PATH must end with `.vcidx`) and symlinks `<file>.vcidx` to it; an existing
+  regular file is never removed, and a symlink failure warns without failing.
 - **Queries use it automatically** whenever the sidecar is fresh; output is
   identical, only faster (minutes-long point lookups become sub-second).
   A `--begin`/`--end` window reads only the blocks that can hold its signals'
@@ -259,7 +260,7 @@ native/               Rust index-builder crate + cross-build script (cargo-zigbu
 verify/               pytest + unittest test suite
 verify/fixtures/      Sanitized VCD waveforms (no private paths)
 verify/samples/       Real-world GitHub VCD fixtures for smoke testing
-.github/workflows/    CI: release files match src/, native libraries match a fresh build, tests on 3.8-3.13
+.github/workflows/    CI: release files match src/, native libraries match a fresh build, lint, tests on 3.8 & 3.13
 CHANGELOG.md          Compact changelog with links to detailed release notes
 ```
 
@@ -274,8 +275,9 @@ python _make.py        # rebuild vcd_analyzer.py + vcd_analyzer_lite.py
 ```
 
 CI rejects any commit where a release file differs from a fresh assembly of
-`src/`, and runs the full test suite on every push (Linux/macOS/Windows,
-Python 3.8-3.13) — running it locally first is optional. Only `_preamble.py`
+`src/`, lints `src/` and both release files, and runs the full test suite on
+every push (Linux/macOS/Windows, Python 3.8 and 3.13) — running it locally
+first is optional. Only `_preamble.py`
 may contain module-level imports — the parts
 share one namespace by concatenation, and `_make.py --check` enforces this.
 
@@ -321,7 +323,7 @@ subprocess smoke, and three external real-world VCD samples.
 
 This repository includes a [skill/SKILL.md](skill/SKILL.md) for AI coding agents
 (Codex, Claude Code, etc.). Install it directly from this repo and your agent
-will know how to use all seven commands, pick the right one for each task,
+will know how to use all eight commands, pick the right one for each task,
 parse JSON output, and follow proven debug workflows.
 
 The skill covers the full command reference, decision tree, five workflow

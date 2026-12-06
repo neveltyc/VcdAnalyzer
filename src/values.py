@@ -120,7 +120,7 @@ def _normalize_filter_patterns(value):
     VCDParser.match). Only '*' and '?' trigger glob
     matching; '[' is literal because VCD bus ranges like data[7:0] are
     common signal names. Pattern length and wildcard count are bounded
-    to keep Python 3.9's fnmatch/regex translation from becoming a CPU
+    to keep glob regex compilation from becoming a CPU
     DoS surface ('a*a*a*...b' style inputs can be slow in older Python).
     Consecutive '*' are collapsed (matches glob semantics, reduces backtracking).
 

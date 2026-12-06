@@ -3,7 +3,7 @@
 All notable changes to vcd_analyzer. Detailed per-release
 notes live on the [GitHub Releases](https://github.com/neveltyc/VcdAnalyzer/releases) page.
 
-## [1.6.3](https://github.com/neveltyc/VcdAnalyzer/releases/tag/v1.6.3) - 2026-12-01
+## [1.6.3](https://github.com/neveltyc/VcdAnalyzer/releases/tag/v1.6.3) - 2026-12-06
 
 ### Added
 
@@ -31,7 +31,7 @@ notes live on the [GitHub Releases](https://github.com/neveltyc/VcdAnalyzer/rele
 ### Fixed
 
 - Contradictory conditions within one `--condition` AND clause are rejected at resolve time (exit 2) instead of
-  silently answering "No event" or "No interval": conflicting or duplicate edge predicates on the same signal
+  silently answering "No event" or "No interval": conflicting or redundant edge predicates on the same signal
   (`rise(s),fall(s)`, `rise(s),changed(s)`), a level term contradicting `rise(s)`/`fall(s)` (`rise(s),s=0`),
   mutually exclusive same-signal level terms (`s=0,s=1`, `state=1,state=2`), an all-don't-care mask with `!=`
   (`s!=b?`), or trailing expressions after an edge predicate (`rise(a) OR fall(a)`).
@@ -43,7 +43,7 @@ notes live on the [GitHub Releases](https://github.com/neveltyc/VcdAnalyzer/rele
 - `skill/SKILL.md` no longer claims `"changed(s),s!=0"` reports a `0 -> 1` edge (`x -> 1` and `z -> 1` also match;
   `rise(s)` is exact).
 
-Validation: 451 tests pass on Python 3.13 (macOS), including full-vs-lite CLI byte-exact parity and index-vs-parser
+Validation: 452 tests pass on Python 3.13 (macOS), including full-vs-lite CLI byte-exact parity and index-vs-parser
 differentials across Python and native sidecar builds.
 
 ## [1.6.2](https://github.com/neveltyc/VcdAnalyzer/releases/tag/v1.6.2) - 2026-11-10

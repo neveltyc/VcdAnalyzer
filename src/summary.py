@@ -41,7 +41,7 @@ def _summary_rows(vcd, t0, t1, sids):
     variables count every trigger in [t0, t1] (they are markers, not levels),
     including triggers at t=0.
 
-    For 1-bit signals, rise/fall counts are reported for clean 0->1 and 1->0
+    For 1-bit logic signals, rise/fall counts are reported for clean 0->1 and 1->0
     transitions only. x/z-related transitions still count as changes, but not
     as rises/falls.
 
@@ -98,10 +98,9 @@ def _summary_rows(vcd, t0, t1, sids):
         # stream) is the value observed just before this change; on the first
         # in-window event it equals the baseline value, so a $dumpall/$dumpon
         # checkpoint re-emitting the current value (prev == val) is not counted
-        # and a never-changing signal stays static. Repeated event-variable
-        # triggers at the same value are likewise not double-counted here — dump
-        # and search --changed expose each trigger; summary counts genuine value
-        # transitions.
+        # and a never-changing signal stays static. Event variables bypass the
+        # `val != prev` check so every trigger is counted, matching dump and
+        # `search --condition "changed(SIG)"`.
         if val != prev or is_event:
             if s['scalar'] and not is_event:
                 if prev == '0' and val == '1':

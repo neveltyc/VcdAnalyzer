@@ -438,7 +438,7 @@ class VCDParser:
         # Phase 2: detect and reassemble bit-exploded signals.
         # Bit-exploded heuristic per QuestaSim convention: each bit is a
         # 1-bit $var with [N] suffix. We auto-reassemble ONLY when the bit
-        # indices form a complete 0..max_bit contiguous set. Standard-legal
+        # indices form a contiguous run lo..hi of >= 2 bits. Standard-legal
         # partial dumps (e.g. only $var ... bus[4] ... emitted) must NOT be
         # synthesized as a bus[4:0] with phantom lower bits — they are kept
         # as individual bit-select references.
@@ -658,7 +658,7 @@ class VCDParser:
         sizes and adversarial whitespace.
 
         ``chunk_size`` overrides the read size. iter_events() uses the default
-        (large, env-tunable) chunk; scan_time_range()'s t_min passes a small
+        4 MiB chunk; scan_time_range()'s t_min passes a small
         chunk and consumes lazily (it stops at the first ``#T``), so it never
         reads more than the head it needs.
         """
@@ -1004,8 +1004,8 @@ class VCDParser:
             return items
 
         # Flattened tokenizer. The data section is consumed as a sequence of
-        # per-line token *lists* (self._data_token_lists); the main loop reads
-        # the current list by index, so only line boundaries pay a next() call
+        # chunked token *lists* (self._data_token_lists); the main loop reads
+        # the current list by index, so only chunk boundaries pay a next() call
         # — the per-token generator resume that dominated tokenizer time on
         # large files is gone. Pushback is honored on every read, so the b/r/p
         # look-ahead and $-section skipping keep their exact prior semantics.

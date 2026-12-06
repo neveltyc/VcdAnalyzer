@@ -203,7 +203,7 @@ MAX_FILTER_WILDCARDS = 16
 MAX_INT_DIGITS = 100              # any int-from-string in header (width, bit idx, msb/lsb)
 MAX_SIGNAL_WIDTH = MAX_REASSEMBLE_BITS  # max bits per single $var declaration
 MAX_VALUE_ARG_LEN = MAX_SIGNAL_WIDTH + 2  # target value string, allows b<MAX_SIGNAL_WIDTH bits>
-MAX_DECIMAL_VALUE_DIGITS = 100  # avoid Python 3.9 int() CPU DoS on --value decimal
+MAX_DECIMAL_VALUE_DIGITS = 100  # avoid pre-3.11 int() CPU DoS on --condition decimal
 MAX_HEX_VALUE_DIGITS = max(1, (MAX_SIGNAL_WIDTH + 3) // 4)
 MAX_HEADER_BODY_TOKENS = 131072   # any $<kw>...$end section body length (metadata-only effect:
                                   # truncates $comment / $date / $version bodies; $var bodies
@@ -287,7 +287,7 @@ def _parse_timescale(text):
     we accept any positive integer for lenience. A zero, missing, or
     pathologically long number falls back to 1e-12 (1 ps) — the standard's
     default — to avoid downstream division-by-zero in parse_time and CPU
-    DoS from int() on huge digit strings (Python 3.9 is O(n^2)).
+    DoS from int() on huge digit strings (pre-3.11 is O(n^2)).
     """
     ts = _parse_timescale_strict(text)
     return 1e-12 if ts is None else ts
@@ -341,7 +341,7 @@ class _ValueParseError(_UserError, ValueError):
 
 
 class _ConditionParseError(_UserError, ValueError):
-    """Raised when search --condition / --show / --changed is invalid."""
+    """Raised when search --condition / --show is invalid."""
 
 
 class _VCDResourceError(_UserError, RuntimeError):
@@ -374,8 +374,9 @@ def _parse_vcd_timestamp_token(tok):
     exceed int64. Python 3.11+ imposes a built-in decimal digit limit on
     int(str) (sys.int_max_str_digits, default 4300) as a CPU-DoS countermeasure
     (bpo/GH-95770; no PEP - PEP 678 is the unrelated exception add_note()
-    proposal), but we target 3.9 where int(s) is O(n^2) for huge n; even on
-    3.11+ that ValueError would otherwise become an unhandled traceback.
+    proposal), but we support Python 3.8+ where pre-3.11 int(s) is O(n^2) for
+    huge n; even on 3.11+ that ValueError would otherwise become an unhandled
+    traceback.
     """
     digits = tok[1:]
     if len(digits) > MAX_TIME_ARG_LEN:
@@ -401,7 +402,7 @@ def _safe_int_digits(s):
     raises — caller decides whether to skip the declaration or raise
     _VCDResourceError with richer context.
 
-    Length cap MAX_INT_DIGITS=100 defends against the same Python 3.9
+    Length cap MAX_INT_DIGITS=100 defends against the same pre-3.11
     O(n^2) decimal-int and Python 3.11+ int_max_str_digits ValueError issues
     as _parse_vcd_timestamp_token. 100 digits is far beyond any legitimate
     bit width or index (which fit in 4 digits comfortably).
@@ -654,7 +655,7 @@ def _normalize_filter_patterns(value):
     VCDParser.match). Only '*' and '?' trigger glob
     matching; '[' is literal because VCD bus ranges like data[7:0] are
     common signal names. Pattern length and wildcard count are bounded
-    to keep Python 3.9's fnmatch/regex translation from becoming a CPU
+    to keep glob regex compilation from becoming a CPU
     DoS surface ('a*a*a*...b' style inputs can be slow in older Python).
     Consecutive '*' are collapsed (matches glob semantics, reduces backtracking).
 
@@ -1153,7 +1154,7 @@ class VCDParser:
         # Phase 2: detect and reassemble bit-exploded signals.
         # Bit-exploded heuristic per QuestaSim convention: each bit is a
         # 1-bit $var with [N] suffix. We auto-reassemble ONLY when the bit
-        # indices form a complete 0..max_bit contiguous set. Standard-legal
+        # indices form a contiguous run lo..hi of >= 2 bits. Standard-legal
         # partial dumps (e.g. only $var ... bus[4] ... emitted) must NOT be
         # synthesized as a bus[4:0] with phantom lower bits — they are kept
         # as individual bit-select references.
@@ -1373,7 +1374,7 @@ class VCDParser:
         sizes and adversarial whitespace.
 
         ``chunk_size`` overrides the read size. iter_events() uses the default
-        (large, env-tunable) chunk; scan_time_range()'s t_min passes a small
+        4 MiB chunk; scan_time_range()'s t_min passes a small
         chunk and consumes lazily (it stops at the first ``#T``), so it never
         reads more than the head it needs.
         """
@@ -1719,8 +1720,8 @@ class VCDParser:
             return items
 
         # Flattened tokenizer. The data section is consumed as a sequence of
-        # per-line token *lists* (self._data_token_lists); the main loop reads
-        # the current list by index, so only line boundaries pay a next() call
+        # chunked token *lists* (self._data_token_lists); the main loop reads
+        # the current list by index, so only chunk boundaries pay a next() call
         # — the per-token generator resume that dominated tokenizer time on
         # large files is gone. Pushback is honored on every read, so the b/r/p
         # look-ahead and $-section skipping keep their exact prior semantics.
@@ -2110,7 +2111,7 @@ class VCDParser:
 # Part 4: Index sidecar — full variant only (this is the lite build)
 # ================================================================
 #
-# vcd_analyzer_lite.py is the pure-Python build with 1.5.6 behavior:
+# vcd_analyzer_lite.py is the pure-Python build (same query behavior, no index):
 # no index sidecars are read, built or refreshed here. The Part-4 slot is
 # occupied by this stub so the rest of the file (commands, CLI) assembles
 # unchanged against either variant. Anything index-related a user tries
@@ -2628,9 +2629,9 @@ def _mask_cared_bits(value, mask, width):
     comparison -- equality and the `!=` unknown rule -- goes through here.
     Returns [(value_bit, mask_bit), ...], or None when the value is not a
     4-state bit string. A value bit above its declared width does not exist and
-    reads as 0, so an over-wide mask with a 1/x/z there (left in place by
-    _fit_target_to_width) can never be equal, and `!=` holds once the cared
-    bits are known -- the same answer the excess-bit rule always gave.
+    reads as 0, so an over-wide mask with a 1/x/z there (rejected at resolve
+    time by _fit_target_to_width; handled defensively here for direct callers)
+    can never be equal, and `!=` holds once the cared bits are known.
     """
     if not _is_4state_bits(value):
         return None
@@ -3485,7 +3486,7 @@ def _summary_rows(vcd, t0, t1, sids):
     variables count every trigger in [t0, t1] (they are markers, not levels),
     including triggers at t=0.
 
-    For 1-bit signals, rise/fall counts are reported for clean 0->1 and 1->0
+    For 1-bit logic signals, rise/fall counts are reported for clean 0->1 and 1->0
     transitions only. x/z-related transitions still count as changes, but not
     as rises/falls.
 
@@ -3542,10 +3543,9 @@ def _summary_rows(vcd, t0, t1, sids):
         # stream) is the value observed just before this change; on the first
         # in-window event it equals the baseline value, so a $dumpall/$dumpon
         # checkpoint re-emitting the current value (prev == val) is not counted
-        # and a never-changing signal stays static. Repeated event-variable
-        # triggers at the same value are likewise not double-counted here — dump
-        # and search --changed expose each trigger; summary counts genuine value
-        # transitions.
+        # and a never-changing signal stays static. Event variables bypass the
+        # `val != prev` check so every trigger is counted, matching dump and
+        # `search --condition "changed(SIG)"`.
         if val != prev or is_event:
             if s['scalar'] and not is_event:
                 if prev == '0' and val == '1':
@@ -4087,9 +4087,8 @@ def cmd_search(vcd, args):
                 cl_ov = _match_multi_edge_clause(state, cl, records_by_sid)
                 if cl_ov is None:
                     continue
-                check_sids = set(show_sids) | set(cl_ov)
                 if any(all(row_ov.get(s, state.get(s)) == cl_ov.get(s, state.get(s))
-                           for s in check_sids)
+                           for s in set(row_ov) | set(cl_ov))
                        for row_ov in fired):
                     continue
                 fired.append(cl_ov)
@@ -4162,7 +4161,7 @@ def cmd_search(vcd, args):
     seg_meta = None
     init_checks_done = False
 
-    # Interval mode is a STATE-per-timestamp query (unlike --changed's per-event
+    # Interval mode is a STATE-per-timestamp query (unlike event mode's per-event
     # evaluation): _event_groups yields every value_change at one timestamp as a
     # group, which is applied together before the condition is evaluated once on
     # the resulting settled state. Reusing it removes the hand-rolled cur_t/group
@@ -4332,7 +4331,7 @@ def main():
     sp.add_argument('file', metavar='<file>')
     sp.add_argument('--block-mib', type=int, default=None, metavar='N',
                     help='index block size in MiB, 1..4096 (default: automatic — '
-                         '1 MiB, doubled while the index would exceed 2%% of the file)')
+                         '1 MiB, doubled up to 8 MiB while the index would exceed 2%% of the file)')
     sp.add_argument('--force', action='store_true',
                     help='rebuild even if the sidecar already exists')
     sp.add_argument('--output', metavar='PATH', default=None,

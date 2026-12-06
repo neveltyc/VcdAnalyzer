@@ -22,7 +22,7 @@ The module order matches the Part numbering in the assembled file:
                              change stream)  (syncs with OpenWaveAnalyzer)
     index.py        Part 4:  FULL build — the .vcidx reader, native/pure
                              builders, usage gate, auto-build, `index`
-    index_stub.py   Part 4:  LITE build — keeps 1.5.6 pure-Python behavior;
+    index_stub.py   Part 4:  LITE build — same query behavior, pure Python only;
                              index attempts get a clear "full variant only"
                              error
     output.py       Part 5:  JSON/text output helpers, limits, truncation
@@ -50,9 +50,8 @@ vcd_analyzer.py, so Python-only changes need no Rust toolchain. After
 changing native/, rebuild the libraries (native/build_all.sh, or download
 the `native-dist` artifact of the CI `native` job) into native/dist/ first.
 
-The test suite runs in CI on every push (Linux/macOS/Windows, Python
-3.8-3.13); running it locally first is optional and recommended for
-large changes.
+The test suite runs in CI on every push (Linux/macOS/Windows, Python 3.8 and
+3.13); running it locally first is optional and recommended for large changes.
 
 Discipline: only _preamble.py may contain module-level imports — the parts
 share one namespace by concatenation, and a stray import would still work
@@ -92,7 +91,7 @@ TAIL_PARTS = [
     'cli.py',
 ]
 
-# Lite variant: 1.5.6 behavior, no index machinery (stub occupies the
+# Lite variant: same query behavior, no index machinery (stub occupies the
 # Part-4 slot so commands/CLI assemble unchanged).
 MODULE_ORDER = SHARED_PARTS + ['index_stub.py'] + TAIL_PARTS
 

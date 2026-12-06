@@ -461,9 +461,8 @@ def cmd_search(vcd, args):
                 cl_ov = _match_multi_edge_clause(state, cl, records_by_sid)
                 if cl_ov is None:
                     continue
-                check_sids = set(show_sids) | set(cl_ov)
                 if any(all(row_ov.get(s, state.get(s)) == cl_ov.get(s, state.get(s))
-                           for s in check_sids)
+                           for s in set(row_ov) | set(cl_ov))
                        for row_ov in fired):
                     continue
                 fired.append(cl_ov)
@@ -536,7 +535,7 @@ def cmd_search(vcd, args):
     seg_meta = None
     init_checks_done = False
 
-    # Interval mode is a STATE-per-timestamp query (unlike --changed's per-event
+    # Interval mode is a STATE-per-timestamp query (unlike event mode's per-event
     # evaluation): _event_groups yields every value_change at one timestamp as a
     # group, which is applied together before the condition is evaluated once on
     # the resulting settled state. Reusing it removes the hand-rolled cur_t/group

@@ -6,8 +6,8 @@
 # random access instead of a full-file scan: blocks of the data section are
 # indexed per raw symbol (posting = block id + last-record offset). No
 # waveform values are persisted. Building is explicit (`vcd_analyzer index
-# <file>`); use is automatic when a fresh sidecar exists and the per-file
-# gate (index_advisable) says the index wins. The fast distribution variant
+# <file>`) or automatic in the background for >= 10 MiB files; use is automatic
+# when a fresh sidecar exists and the per-file gate (index_advisable) says the index wins. The fast distribution variant
 # embeds a native builder library (C ABI via ctypes) and replaces the pure
 # Python build pass below; queries are identical either way. Disable with
 # VCD_ANALYZER_NO_INDEX=1 (never use).
@@ -512,7 +512,7 @@ class IndexedVCD(VCDParser):
           data_bytes = file size - data-section start
           bytes of data per raw symbol = data_bytes / raw symbol count
         Header-heavy dumps (formal traces, post-processed collapses) declare
-        thousands of $var symbols over a tiny data section: the fixed 12 B
+        thousands of $var symbols over a tiny data section: the fixed 16 B
         directory per symbol and one point read per selected symbol make the
         index SLOWER than the raw scan it replaces (wlf_2_full: 8ms -> 34ms).
         Gate: data >= 128 KiB AND data >= 64 x raw_symbols. Calibrated on the
@@ -626,7 +626,10 @@ class IndexedVCD(VCDParser):
         for _pos, _before, kind, _after, record_sym, val in items(
                 self, self.fd, start + relative, end, t0, self.counters, chunk_size=4096):
             if kind == 'value':
-                assert record_sym == sym, (record_sym, sym)
+                if record_sym != sym:
+                    raise _CorruptSidecarError(
+                        'indexed record symbol mismatch: {!r} != {!r}'.format(
+                            record_sym, sym))
                 return val
         raise _CorruptSidecarError('indexed record missing')
 
@@ -680,7 +683,7 @@ class IndexedVCD(VCDParser):
         real verbatim, port states mapped) without re-validating what the
         build pass already validated; the identifier assertion is the
         corruption tripwire. None when the window is too short to complete
-        the record; AssertionError when the offset does not sit on the
+        the record; _CorruptSidecarError when the offset does not sit on the
         expected record.
         """
         n = len(buf)

@@ -58,7 +58,7 @@ User wants to know...
 |---|---|
 | `--json` | **Always use this.** Compact JSON to stdout. |
 | `--limit N` | Max results. Default 500. `--limit 0` = unlimited. |
-| `-o FILE`, `--output FILE` | Write the result to FILE; stdout gets a one-line receipt (`{"output","bytes","lines"}` under `--json`). Use with `--limit 0`. |
+| `-o FILE`, `--output FILE` | (Query commands only) Write the result to FILE; stdout gets a one-line receipt (`{"output","bytes","lines"}` under `--json`). Use with `--limit 0`. On `index`, `--output PATH` sets the `.vcidx` sidecar path. |
 | `--verbose` | Extra fields (width, type, raw values). Disables default limit. |
 
 ### Time argument format
@@ -120,7 +120,7 @@ Values are formatted: scalars as `0`/`1`/`x`/`z`, vectors as `decimal (0xhex)`, 
 python3 vcd_analyzer.py --json summary <file> [--begin T] [--end T] [--filter K1,K2]
 ```
 
-Key JSON fields: `rows[].path`, `rows[].kind` (`active`/`static`), `rows[].changes`, `rows[].rise_count`/`fall_count` (1-bit logic signals only; null for event variables and multi-bit vectors), `rows[].init`, `rows[].last`, `rows[].unique`, `rows[].defined_at_ticks` (present when the signal was first observed inside the window; that first value is `init`, not a change). Event variables count every trigger.
+Key JSON fields: `rows[].path`, `rows[].kind` (`active`/`static`), `rows[].changes`, `rows[].rise_count`/`fall_count` (1-bit logic signals only; null for event variables, real/realtime signals, and multi-bit vectors), `rows[].init`, `rows[].last`, `rows[].unique`, `rows[].defined_at_ticks` (present when the signal was first observed inside the window; that first value is `init`, not a change). Event variables count every trigger.
 
 Use to quickly identify which signals are toggling in a time window and which are stuck.
 
@@ -143,7 +143,7 @@ Key JSON fields: `diffs[].path`, `diffs[].at_t1`, `diffs[].at_t2`. Only signals 
 ### 7. index — build the acceleration sidecar (full variant)
 
 ```bash
-python3 vcd_analyzer.py index <file> [--block-mib N] [--force] [--output PATH]
+python3 vcd_analyzer.py index <file> [--block-mib N] [--threads N] [--force] [--output PATH]
 ```
 
 Builds `<file>.vcidx`. Every query command then uses it automatically when
@@ -325,10 +325,11 @@ A terminal shows at most 1 MiB of output (then `>> OUTPUT CUT` and exit status 3
 
 ### Time fields in JSON
 
-Every time value appears in three forms:
+Every time value carries two canonical fields:
 - `*_ticks`: integer, raw VCD timestamp (use for computation)
 - `*_h`: human-readable string with unit (use for display to user)
-- Some legacy fields without suffix equal `*_ticks`
+
+Some commands also keep an unsuffixed legacy field (`events[].time` in `dump` is an integer equal to `*_ticks`; `time_min`/`time_max`/`duration` in `info`, `window.begin`/`end` and `first_at`/`last_at` in `summary`, `at` in `snapshot`, and `t1`/`t2` in `compare` are formatted strings equal to `*_h`). Always prefer `*_ticks` and `*_h`.
 
 ### Value formatting
 
@@ -340,7 +341,7 @@ Every time value appears in three forms:
 
 ### Filter vs condition signal matching
 
-All three use the same matcher (an exact full path wins). `--filter` allows multiple matches (returns all hits).
+`--filter`, `--show`, and `--condition` all use the same matcher (an exact full path wins). `--filter` allows multiple matches (returns all hits).
 `--condition` signal patterns must resolve to **exactly one** signal. If ambiguous, the error message lists matching candidates — use a more specific path.
 
 ### Bit-exploded bus reassembly
@@ -360,7 +361,7 @@ Errors go to stderr and exit with code 2. The error message is a single human-re
 | `invalid target 'X'` | Target the tool cannot use, often a mis-typed in-string OR | Repeat `--condition` to OR; write a decimal/hex/binary/4-state/real value |
 | `... has no level; use changed(...)` | Level comparison or `rise()`/`fall()` on an event variable | Ask `changed(SIG)` instead |
 | `... requires a 1-bit logic signal` | `rise()`/`fall()` on a multi-bit vector or real signal | Use `changed(SIG)` or pick a 1-bit signal |
-| `cannot combine ... in one AND clause` / `... conflicts with rise(...)` | Contradictory or duplicate edge/level terms on one signal (e.g. `rise(s),fall(s)` or `rise(s),s=0`) | Repeat `--condition` to OR edges, or remove the conflicting term |
+| `cannot combine ...` / `... conflicts with rise(...)` / `conflicting conditions on ...` | Contradictory or redundant edge/level terms on one signal in one AND clause (e.g. `rise(s),fall(s)`, `rise(s),changed(s)`, `rise(s),s=0`, `s=0,s=1`) | Repeat `--condition` to OR clauses, or remove the conflicting/redundant term |
 | `cannot mix changed()/rise()/fall() and level-only --condition clauses` | Some clauses have an edge term, some do not | Give every clause an edge term, or run two searches |
 | `--changed was removed` | Pre-1.5.0 flag | Write `--condition "changed(SIG)"` |
 | `end time must be >= begin time` | Reversed time range | Swap begin/end |
